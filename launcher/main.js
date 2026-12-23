@@ -8,6 +8,9 @@ const game = require("./src/game");
 const gh = require("./src/github");
 const loaders = require("./src/loaders");
 const presence = require("./src/presence");
+const installs = require("./src/installs");
+const repair = require("./src/repair");
+const updater = require("./src/updater");
 const THEMES = require("./renderer/themes");
 const cfg = require("./config.json");
 
@@ -16,6 +19,7 @@ let me = null;
 let playing = false;
 let playingCode = null;
 let installing = false;
+let freshInstall = false;
 const send = (ch, p) => win && win.webContents.send(ch, p);
 const fail = (e) => ({ ok: false, error: e.message, expired: e.status === 401 });
 
@@ -278,7 +282,17 @@ ipcMain.handle("featured:set", async (_e, { code }) => {
 });
 
 // ---- Contacto a los administradores (el backend comprueba el rol en cada llamada)
+// Últimas líneas del juego para adjuntar a un reporte de bugs (sin la ruta personal del equipo)
+function lastLog() {
+  const text = glog.lines.map((l) => l.s).join("\n").slice(-40000);
+  return text.split(os.homedir()).join("~").split(os.homedir().replace(/\\/g, "/")).join("~");
+}
+
 ipcMain.handle("support", async (_e, body) => {
+  if (body && body.action === "send") {
+    const { attachLog, ...rest } = body;
+    body = attachLog && glog.lines.length ? { ...rest, log: lastLog() } : rest;
+  }
   try { return { ok: true, ...(await api.call("support", { method: "POST", body })) }; } catch (e) { return fail(e); }
 });
 
@@ -317,12 +331,12 @@ function glogEnd() {
 }
 
 // Lo que ve el botón de consola: la sesión en curso, la última sesión, o (si no hay) logs/latest.log de la instancia
-ipcMain.handle("game:log", (_e, { code }) => {
+ipcMain.handle("game:log", (_e, { code, versionId }) => {
   const n = Number(code);
   if (!Number.isInteger(n) || n < 1) return { ok: false, error: "Instancia inválida." };
   if (glog.code === n) return { ok: true, state: playing && playingCode === n ? "live" : "last", lines: glog.lines, next: glog.dropped + glog.lines.length };
   try {
-    const f = path.join(store.instancesDir(), String(n), "logs", "latest.log");
+    const f = path.join(installedDir(n, versionId), "logs", "latest.log");
     const size = fs.statSync(f).size, MAX = 512 * 1024, fd = fs.openSync(f, "r");
     const buf = Buffer.alloc(Math.min(size, MAX));
     try { fs.readSync(fd, buf, 0, buf.length, size - buf.length); } finally { fs.closeSync(fd); }
@@ -339,18 +353,19 @@ const CHANGELOG_FILE = "cambiosmodpack.md";
 const findChangelog = (dir) => { try { return fs.readdirSync(dir).find((f) => f.toLowerCase() === CHANGELOG_FILE); } catch { return null; } };
 
 // Al actualizar, el archivo de la versión anterior no se borra solo: si el modpack nuevo no trae el suyo, no debe verse el viejo.
-function dropStaleChangelog(code, since) {
+function dropStaleChangelog(dir, since) {
   try {
-    const dir = path.join(store.instancesDir(), String(code)), f = findChangelog(dir);
+    const f = findChangelog(dir);
     if (f && fs.statSync(path.join(dir, f)).mtimeMs < since - 2000) fs.rmSync(path.join(dir, f), { force: true });
   } catch {}
 }
 
-ipcMain.handle("instance:changelog", (_e, { code }) => {
+ipcMain.handle("instance:changelog", (_e, { code, versionId }) => {
   const n = Number(code);
   if (!Number.isInteger(n) || n < 1) return { ok: false, error: "Instancia inválida." };
-  const dir = path.join(store.instancesDir(), String(n));
-  if (!fs.existsSync(dir)) return { ok: true, state: "notInstalled" };
+  const found = installs.find(n, versionId);
+  if (!found) return { ok: true, state: "notInstalled" };
+  const dir = installs.dirOf(n, found.folder);
   const f = findChangelog(dir);
   if (!f) return { ok: true, state: "missing" };
   try {
@@ -377,29 +392,56 @@ ipcMain.handle("app:openUrl", async (_e, url) => {
 // Quita del equipo lo que ya no existe en el servidor (instancia borrada por un moderador).
 // Solo actúa si el servidor envió la lista completa de códigos ("existing"), y nunca sobre la instancia en ejecución.
 function cleanupDeleted(existing) {
-  const installed = store.readJson("installed.json", {});
   const settings = store.readJson("settings.json", {});
-  let changedI = false, changedS = false;
-  for (const code of new Set([...Object.keys(installed), ...Object.keys(settings)])) {
+  const local = installs.codes().filter((c) => installs.list(c).length);
+  let changed = false;
+  for (const code of new Set([...local, ...Object.keys(settings)])) {
     if (existing.includes(Number(code))) continue;
     if (playing && String(playingCode) === String(code)) continue;
     game.removeInstance(code);
-    if (code in installed) { delete installed[code]; changedI = true; }
-    if (code in settings) { delete settings[code]; changedS = true; }
+    if (code in settings) { delete settings[code]; changed = true; }
   }
-  if (changedI) store.writeJson("installed.json", installed);
-  if (changedS) store.writeJson("settings.json", settings);
+  if (changed) store.writeJson("settings.json", settings);
+}
+
+// Carpeta de la versión pedida (o la de "latest" si esa no está instalada)
+function installedDir(code, versionId) {
+  const found = installs.find(code, versionId);
+  if (!found) throw new Error("Esta instancia no está instalada.");
+  return installs.dirOf(code, found.folder);
+}
+
+// { codigo: [instalaciones] }, leído del disco
+function installedMap() {
+  const out = {};
+  for (const code of installs.codes()) { const l = installs.list(code); if (l.length) out[code] = l; }
+  return out;
+}
+
+// Instalaciones hechas con versiones anteriores del launcher -> carpeta "latest"
+function migrateInstalls() {
+  installs.migrate(store.readJson("installed.json", {}));
 }
 
 ipcMain.handle("catalog", async () => {
   try {
     const c = await api.call("catalog");
     if (Array.isArray(c.existing) && !installing) cleanupDeleted(c.existing);
-    // Solo cuenta como instalada si los archivos siguen en el disco
-    const installed = store.readJson("installed.json", {});
-    for (const code of Object.keys(installed)) if (!installing && !game.hasMods(code)) delete installed[code];
-    return { ok: true, instances: c.instances, featured: c.featured || null, installed, playing: playing ? playingCode : null };
+    return { ok: true, instances: c.instances, featured: c.featured || null, installed: installedMap(), playing: playing ? playingCode : null };
   } catch (e) { return fail(e); }
+});
+
+ipcMain.handle("installs:sizes", async (_e, { code }) => {
+  const out = {};
+  for (const i of installs.list(code)) out[i.folder] = await installs.sizeOf(installs.dirOf(code, i.folder)).catch(() => 0);
+  return { ok: true, sizes: out };
+});
+
+ipcMain.handle("installs:delete", (_e, { code, folder }) => {
+  if (playing && String(playingCode) === String(code)) return { ok: false, error: "Cierra Minecraft antes de eliminar una versión." };
+  if (installing) return { ok: false, error: "Espera a que termine la instalación." };
+  try { fs.rmSync(installs.dirOf(code, folder), { recursive: true, force: true }); return { ok: true }; }
+  catch (e) { return { ok: false, error: "No se pudo eliminar la carpeta: " + e.message }; }
 });
 
 // ---- Carpeta donde se instalan las instancias (la elige el jugador)
@@ -451,6 +493,7 @@ ipcMain.handle("instances:set", async (_e, { target, move }) => {
     }
     // 2) guardar la carpeta nueva  3) borrar los originales
     store.setInstancesDir(sameDir(dest, def) ? null : dest);
+    migrateInstalls();
     for (const code of copied) await fs.promises.rm(path.join(cur, code), { recursive: true, force: true }).catch(() => {});
     return { ok: true, dir: dest, moved: copied.length, skipped };
   } catch (e) { return fail(e); }
@@ -465,85 +508,147 @@ ipcMain.handle("instances:open", async () => {
 });
 
 // Abre la carpeta de la instancia (mods, config, logs, crash-reports...) en el explorador
-ipcMain.handle("instance:openFolder", async (_e, { code }) => {
+ipcMain.handle("instance:openFolder", async (_e, { code, versionId, folder }) => {
   const n = Number(code);
   if (!Number.isInteger(n) || n < 1) return { ok: false, error: "Instancia inválida." };
-  const dir = path.join(store.instancesDir(), String(n));
-  if (!fs.existsSync(dir)) return { ok: false, error: "Esta instancia aún no está instalada." };
+  let dir;
+  try { dir = folder ? installs.dirOf(n, folder) : installedDir(n, versionId); } catch (e) { return { ok: false, error: e.message }; }
+  if (!fs.existsSync(dir)) return { ok: false, error: "Esta versión aún no está instalada." };
   const err = await shell.openPath(dir);
   return err ? { ok: false, error: err } : { ok: true };
 });
 
-ipcMain.handle("instance:banner", (_e, { code }) => game.readBanner(code));
+ipcMain.handle("instance:banner", (_e, { code, versionId }) => {
+  try { return game.readBanner(installedDir(code, versionId)); } catch { return null; }
+});
 
 // Prioridad: loader elegido al crear la instancia > manifest.json del zip > config.json
-async function prepareRuntime(code, meta, st) {
-  const man = game.readManifest(code);
-  const m = meta || {};
-  const loader = m.loader || (man.fabric && !man.neoforge ? "fabric" : "neoforge");
-  const mc = m.mc_version || man.minecraft || cfg.minecraft;
-  let lv = m.loader_version || (loader === "fabric" ? man.fabric : man.neoforge || cfg.neoforge);
-  if (!lv && loader === "fabric") lv = await loaders.latestFabricLoader();
-
+async function prepareRuntime(dir, meta, st) {
+  const { loader, mc, lv } = await resolveRuntime(dir, meta);
   const javaw = await game.ensureJavaFor(await game.javaMajorFor(mc), st);
   const versionIdLoader = await game.ensureLoader({ loader, mc, loaderVersion: lv, javaw, status: st });
   return { loader, mc, lv, javaw, versionIdLoader };
 }
 
-// Instala o actualiza el modpack (también sirve para bajar una versión anterior).
-ipcMain.handle("instance:install", async (_e, { code, name, versionId, version, revision, meta }) => {
+async function resolveRuntime(dir, meta) {
+  const man = game.readManifest(dir);
+  const m = meta || {};
+  const loader = m.loader || (man.fabric && !man.neoforge ? "fabric" : "neoforge");
+  const mc = m.mc_version || man.minecraft || cfg.minecraft;
+  let lv = m.loader_version || installs.readMeta(dir)?.loaderVersion || (loader === "fabric" ? man.fabric : man.neoforge || cfg.neoforge);
+  if (!lv && loader === "fabric") lv = await loaders.latestFabricLoader();
+
+  return { loader, mc, lv };
+}
+
+// Instala o actualiza una versión del modpack. La última versión pública va a "latest"; las demás, a su propia carpeta.
+ipcMain.handle("instance:install", async (_e, { code, name, versionId, version, revision, newest, previous, meta }) => {
   if (!me) return { ok: false, error: "Inicia sesión primero." };
   if (playing) return { ok: false, error: "Cierra Minecraft antes de instalar o actualizar." };
   if (installing) return { ok: false, error: "Ya hay una instalación en curso." };
+  const current = installs.list(code);
+  const same = current.find((x) => x.versionId === versionId);
+  const folder = same ? same.folder : newest ? "latest" : installs.folderName(version);
+  const replacing = !same && folder === "latest" && current.some((x) => x.folder === "latest");
+  if (replacing && previous !== "keep" && previous !== "delete") return { ok: false, error: "Elige qué hacer con la versión anterior." };
   installing = true;
   presence.installing(name || `instancia ${code}`);
   const st = (msg, pct) => send("status", { msg, pct });
   try {
     const info = await api.call("download", { query: { id: versionId } });
     const startedAt = Date.now();
-    await game.installInstance(code, info, st);
-    dropStaleChangelog(code, startedAt);
-    const installed = store.readJson("installed.json", {});
-    installed[code] = { versionId, version, revision: revision || 0 };
-    store.writeJson("installed.json", installed);
+    await game.installInstance(code, info, st, {
+      folder, previous: replacing ? previous : null,
+      meta: { versionId, version, revision: revision || 0, loaderVersion: meta?.loader_version || null },
+    });
+    const dir = installs.dirOf(code, folder);
+    dropStaleChangelog(dir, startedAt);
     // Deja listo Java y el loader para que "Jugar" abra el juego de inmediato.
     // Si esto falla, el modpack ya quedó instalado y "Jugar" lo reintenta.
-    try { await prepareRuntime(code, meta, st); }
+    try { await prepareRuntime(dir, meta, st); }
     catch (e) { return { ok: true, warning: `El modpack se instaló, pero no se pudo preparar Minecraft todavía: ${e.message}` }; }
     return { ok: true };
   } catch (e) { return fail(e); }
   finally { installing = false; if (!playing) presence.menu(); }
 });
 
-ipcMain.handle("play", async (_e, { code, name, meta }) => {
+// Errores que indican archivos dañados (un fallo causado por un mod no debe ofrecer la reparación)
+const BROKEN = /Unexpected end of JSON|is not valid JSON|zip END header|ZipException|Invalid or corrupt jarfile|ClassNotFoundException: (net\.minecraft|net\.fabricmc|cpw\.mods)|Could not find or load main class|Module [\w.]+ not found/i;
+
+ipcMain.handle("play", async (_e, { code, versionId, name, meta }) => {
   if (!me) return { ok: false, error: "Inicia sesión primero." };
   if (playing) return { ok: false, error: "Ya hay una instancia en ejecución." };
   if (installing) return { ok: false, error: "Espera a que termine la instalación." };
-  const installed = store.readJson("installed.json", {});
-  if (!installed[code] || !game.hasMods(code)) return { ok: false, error: "Esta instancia no tiene ninguna versión instalada." };
+  const found = installs.find(code, versionId);
+  if (!found) return { ok: false, error: "Esta instancia no tiene ninguna versión instalada." };
   playing = true; playingCode = code; glogStart(code);
   const st = (msg, pct) => send("status", { msg, pct });
+  let failedStart = false, broken = false;
   try {
-    const rt = await prepareRuntime(code, meta, st);
+    const dir = installs.dirOf(code, found.folder);
+    const rt = await prepareRuntime(dir, meta, st);
     const s = getSettings(code);
     const extra = parseJvmArgs(s.jvmArgs);
     if (extra.error) throw new Error("Argumentos de la JVM inválidos. Revisa los ajustes de la instancia o los globales (Opciones). " + extra.error);
 
     st("Iniciando Minecraft", null);
     const proc = await game.launch({
-      code, mc: rt.mc, nf: rt.lv, loader: rt.loader, versionId: rt.versionIdLoader, javaw: rt.javaw, user: me.name,
+      gameDir: dir, mc: rt.mc, nf: rt.lv, loader: rt.loader, versionId: rt.versionIdLoader, javaw: rt.javaw, user: me.name,
       memory: `${s.ramMb}M`, minMemory: `${Math.min(2048, s.ramMb)}M`, extraJvmArgs: extra.args,
-      onLog: glogAdd,
-      onClose: () => { glogEnd(); playing = false; playingCode = null; presence.menu(); send("status", { msg: "", pct: null, done: true }); },
+      onLog: (k, text) => {
+        if (/Failed to start due to/.test(text)) failedStart = true;
+        if (BROKEN.test(text)) broken = true;
+        glogAdd(k, text);
+      },
+      onClose: (c) => {
+        glogEnd(); playing = false; playingCode = null; presence.menu();
+        send("status", { msg: "", pct: null, done: true, repair: c !== 0 && broken ? { code, versionId: found.versionId } : null });
+      },
     });
     if (proc) presence.playing({ name: name || `instancia ${code}`, mc: rt.mc, loader: rt.loader });
-    if (!proc) throw new Error("No se pudo iniciar el juego. Revisa logs/latest.log dentro de la carpeta de la instancia.");
+    if (!proc) { failedStart = true; throw new Error("No se pudo iniciar el juego. Revisa la consola de la instancia."); }
     return { ok: true };
   } catch (e) {
     playing = false; playingCode = null;
-    return fail(e);
+    return { ...fail(e), repairable: failedStart || e instanceof SyntaxError || BROKEN.test(e.message) };
   }
 });
+
+ipcMain.handle("repair:run", async (_e, { code, versionId, meta }) => {
+  if (!me) return { ok: false, error: "Inicia sesión primero." };
+  if (playing) return { ok: false, error: "Cierra Minecraft antes de reparar." };
+  if (installing) return { ok: false, error: "Espera a que termine la instalación." };
+  const found = installs.find(code, versionId);
+  if (!found) return { ok: false, error: "Esta instancia no está instalada." };
+  installing = true;
+  const st = (msg, pct) => send("repair-status", { msg, pct });
+  try {
+    const dir = installs.dirOf(code, found.folder);
+    const { loader, mc, lv } = await resolveRuntime(dir, meta);
+    const { shared, runtime } = game.dirs();
+    const id = loader === "fabric" ? `fabric-loader-${lv}-${mc}` : `neoforge-${lv}`;
+    let fixed = await repair.repairGame({ shared, runtime, mc, versionId: id, loader, javaMajor: await game.javaMajorFor(mc), findJava: game.findJava, status: st });
+    st("Preparando Java y el loader", null);
+    await prepareRuntime(dir, meta, st);
+    st("Revisando los mods", null);
+    const bad = await repair.damagedMods(dir);
+    if (bad) {
+      if (!found.versionId) throw new Error("Hay mods dañados, pero no se sabe de qué versión son. Vuelve a instalar la instancia.");
+      const info = await api.call("download", { query: { id: found.versionId } });
+      const { versionId: vid, version, revision, loaderVersion } = found;
+      await game.installInstance(code, info, st, { folder: found.folder, previous: null, meta: { versionId: vid, version, revision, loaderVersion } });
+      fixed += bad;
+    }
+    return { ok: true, fixed };
+  } catch (e) { return fail(e); }
+  finally { installing = false; }
+});
+
+// ---- Actualización del launcher y novedades
+ipcMain.handle("update:check", () => updater.check());
+ipcMain.handle("update:download", () => (playing || installing ? { ok: false, error: "Cierra Minecraft o espera a que termine la instalación antes de actualizar." } : updater.download()));
+ipcMain.handle("news:get", () => updater.news(freshInstall));
+ipcMain.handle("news:seen", () => updater.markSeen());
 
 // ---- Versiones disponibles de cada loader (para el formulario de nueva instancia)
 ipcMain.handle("loaders:list", async () => {
@@ -610,13 +715,14 @@ const needMod = () => {
   return token;
 };
 
-ipcMain.handle("admin:modify", async (_e, { code, versionId, version, loaderVersion, file, changelogFile }) => {
+ipcMain.handle("admin:modify", async (_e, { code, versionId, version, name, loaderVersion, file, changelogFile }) => {
   const st = (msg, pct) => send("admin-status", { msg, pct });
   try {
     const token = needMod();
     if (changelogFile) checkChangelogFile(changelogFile);
     const body = { action: "modify", code, versionId };
     if (loaderVersion) body.loaderVersion = loaderVersion;
+    if (name) body.name = name;
     let uploaded = null, uploadedMd = null;
     const cleanup = async () => {
       if (uploaded) await gh.deleteAsset(token, uploaded.id).catch(() => {});
@@ -671,7 +777,6 @@ ipcMain.handle("admin:deleteInstance", async (_e, { code }) => {
       try { await gh.deleteRelease(token, gh.tagFor(code, v.version)); } catch { failed.push(v.version); }
     }
     // Rastro local de este equipo (los demás equipos se limpian solos al actualizar el catálogo)
-    const installed = store.readJson("installed.json", {}); delete installed[code]; store.writeJson("installed.json", installed);
     const settings = store.readJson("settings.json", {}); delete settings[code]; store.writeJson("settings.json", settings);
     game.removeInstance(code);
     return { ok: true, name: res.name, warning: failed.length ? `No se pudo limpiar GitHub para: ${failed.join(", ")}.` : null };
@@ -691,7 +796,10 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
 }
 
-app.setAppUserModelId("com.eventos.launcher");
-app.whenReady().then(() => { createWindow(); presence.start(cfg.discordClientId); });
+app.setAppUserModelId("com.3amstudios.launcher");
+app.whenReady().then(() => {
+  // Equipo sin uso previo del launcher: no se muestran "novedades" (se comprueba antes de iniciar sesión)
+  freshInstall = !readAcc().list.length && !store.loadSecret("session") && !installs.codes().length;
+  migrateInstalls(); createWindow(); updater.start(send); presence.start(cfg.discordClientId); });
 app.on("before-quit", () => { presence.stop(); leavePresence(); });
 app.on("window-all-closed", () => app.quit());

@@ -140,7 +140,8 @@ async function closeDialog(val) {
   dlgDone = null;
   if (d) d(val);
 }
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#overlay").hidden) closeDialog("cancel"); });
+let dlgLocked = false;   // true mientras se repara: el diálogo no se puede cerrar
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#overlay").hidden && !dlgLocked) closeDialog("cancel"); });
 
 function ask({ title, text, detail, buttons, stack, focus }) {
   const btn = (b) => `<button class="play ${b.cls || ""}" data-k="${b.key}">${esc(b.label)}</button>`;
@@ -229,28 +230,39 @@ async function enter(user, progress) {
   await Promise.all(instances.filter((i) => installed[i.code]).map((i) => loadBanner(i).catch(() => {})));
   if (progress) progress.set(0.95);
   clearInterval(poll); poll = setInterval(refresh, 60000);
-  clearInterval(presTimer); pingPresence(); presTimer = setInterval(pingPresence, 45000);   
+  clearInterval(presTimer); pingPresence(); presTimer = setInterval(pingPresence, 45000);
+  showNews().then(() => L.checkUpdate());   
 }
 
 // CATALOGO DE INSTANCIAS Y DETALLES
 const latest = (i) => i.instance_versions[0];
-const verOf = (i, id) => i.instance_versions.find((x) => String(x.id) === String(id));
+const installsOf = (i) => installed[i.code] || [];
+const idOf = (x) => x.versionId ?? -1;
+const instOf = (i, v) => installsOf(i).find((x) => idOf(x) === v.id);
+const newestPublic = (i) => i.instance_versions.find((v) => v.channel === "stable");
+const inLatest = (i) => installsOf(i).find((x) => x.folder === "latest");
+// Versiones del catálogo + las guardadas en este equipo que ya no están en el servidor (sirven de respaldo)
+const versionsOf = (i) => i.instance_versions.concat(installsOf(i)
+  .filter((x) => !i.instance_versions.some((v) => v.id === x.versionId))
+  .map((x) => ({ id: idOf(x), version: x.version, revision: x.revision, loader_version: x.loaderVersion, local: true })));
+const verOf = (i, id) => versionsOf(i).find((x) => String(x.id) === String(id));
+const defaultInstall = (i) => instOf(i, latest(i)) || inLatest(i) || installsOf(i)[0];
+const lvOf = (i, t) => { const v = i.instance_versions.find((x) => x.id === t.versionId); return (v ? v.loader_version : t.loaderVersion) || i.loader_version; };
 
 function isOutdated(i) {
-  const inst = installed[i.code]; if (!inst) return false;
-  const l = latest(i);
-  return inst.versionId !== l.id || (inst.revision || 0) < (l.revision || 0);
+  if (!installsOf(i).length) return false;
+  const l = latest(i), mine = instOf(i, l);
+  return !mine || (mine.revision || 0) < (l.revision || 0);
 }
 
 function installState(i, v) {
-  const inst = installed[i.code];
-  if (!inst) return { label: "Instalar instancia", on: true };
-  if (inst.versionId === v.id) {
-    return (inst.revision || 0) < (v.revision || 0)
+  const mine = instOf(i, v);
+  if (mine) {
+    return (mine.revision || 0) < (v.revision || 0)
       ? { label: "Actualizar Instancia", on: true }
       : { label: "Instalar instancia", on: false, tip: "Ya tienes esta versión instalada" };
   }
-  return { label: v.id > inst.versionId ? "Actualizar Instancia" : "Instalar instancia", on: true };
+  return { label: newestPublic(i)?.id === v.id && inLatest(i) ? "Actualizar Instancia" : "Instalar instancia", on: true };
 }
 
 async function refresh() {
@@ -305,7 +317,7 @@ $("#cards").onclick = (e) => {
 $("#cards").onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("card")) { e.preventDefault(); openInstance(Number(e.target.dataset.code)); } };
 $("#in-gear").onclick = () => { if (sel) openEdit(sel); };
 
-function bannerKey(i) { const n = installed[i.code]; return n ? `${i.code}:${n.versionId}:${n.revision || 0}` : null; }
+function bannerKey(i) { const n = defaultInstall(i); return n ? `${i.code}:${n.versionId}:${n.revision || 0}` : null; }
 
 function paintBanner(i) {
   const box = $("#banner-box"); if (!box) return;
@@ -319,7 +331,7 @@ const bannerLoading = new Set();
 async function loadBanner(i) {
   const key = bannerKey(i); if (!key || key in banners || bannerLoading.has(key)) return;
   bannerLoading.add(key);
-  banners[key] = (await L.banner({ code: i.code })) || "";
+  banners[key] = (await L.banner({ code: i.code, versionId: defaultInstall(i)?.versionId })) || "";
   bannerLoading.delete(key);
   if (sel === i.code && $("#banner-box")) paintBanner(i);
   if (featuredCode === i.code && !$("#view-home").hidden) renderHome();
@@ -332,9 +344,13 @@ function renderDetail() {
   if (!i) { box.innerHTML = ""; if (!$("#view-instance").hidden) goto("instances"); return; }   
   $("#in-title").textContent = i.name; $("#in-gear").hidden = !(me && me.role === "moderator");
   const v = verOf(i, picked[i.code]) || latest(i);
-  const inst = installed[i.code], st = installState(i, v);
+  const st = installState(i, v);
   const dis = busy ? " disabled" : "";
-  const playOff = !inst;
+  // Se juega la versión elegida; si es la última y no está, la anterior que haya (con aviso)
+  const target = instOf(i, v) || (v.id === latest(i).id ? defaultInstall(i) : null);
+  const have = installsOf(i);
+  const playOff = !target;
+  const offTip = have.length ? "Instala esta versión para poder jugarla" : "Esta instancia no tiene ninguna versión instalada";
   const instOff = !st.on;
   const live = playingCode === i.code;
   box.innerHTML = `<div class="det">
@@ -342,17 +358,18 @@ function renderDetail() {
     <div class="det-grid">
       <div class="det-col">
         <button id="btn-install" class="play full"${dis}${!busy && instOff ? ` aria-disabled="true" data-tip="${esc(st.tip)}"` : ""}>${esc(st.label.replace(/^Actualizar.*/i, "Actualizar"))}</button>
-        <label class="vsel"><span class="vl">VERSION</span><select id="ver"${dis}>${i.instance_versions.map((x) => `<option value="${x.id}"${x.id === v.id ? " selected" : ""}>${esc(x.version)}</option>`).join("")}</select><i data-icon="chev"></i></label>
-        <button id="btn-folder" class="play neutral full"${!inst ? ' aria-disabled="true" data-tip="Instala la instancia para poder abrir su carpeta"' : ' data-tip="Abrir la carpeta de la instancia (mods, logs, crash reports...)"'}><i data-icon="folder"></i><span>VER CARPETA</span></button>
+        <label class="vsel"><span class="vl">VERSION</span><select id="ver"${dis}>${versionsOf(i).map((x) => `<option value="${x.id}"${x.id === v.id ? " selected" : ""}>${esc(x.version)}${instOf(i, x) ? " ✓" : ""}</option>`).join("")}</select><i data-icon="chev"></i></label>
+        <button id="btn-folder" class="play neutral full"${!target ? ' aria-disabled="true" data-tip="Instala la versión para poder abrir su carpeta"' : ' data-tip="Abrir la carpeta de la instancia (mods, logs, crash reports...)"'}><i data-icon="folder"></i><span>VER CARPETA</span></button>
       </div>
       <div class="det-col">
-        <button id="btn-play" class="play full"${dis}${!busy && playOff ? ' aria-disabled="true" data-tip="Esta instancia no tiene ninguna versión instalada"' : ""}>JUGAR INSTANCIA</button>
+        <button id="btn-play" class="play full"${dis}${!busy && playOff ? ' aria-disabled="true" data-tip="${offTip}"' : ""}>JUGAR INSTANCIA</button>
         <button id="btn-cfg" class="play neutral full"${dis} data-tip="Ajustes: memoria RAM y argumentos de la JVM de esta instancia"><i data-icon="gear"></i><span>AJUSTES</span></button>
         <button id="btn-mclog" class="play neutral full${live ? " live" : ""}" data-tip="${live ? "Consola de Minecraft (en ejecución)" : "Consola de Minecraft (log del juego)"}"><i data-icon="terminal"></i><span>CONSOLA</span></button>
       </div>
       <div class="det-col">
         <button id="btn-log" class="play full" data-tip="Registro de cambios del modpack">CHANGELOGS</button>
-        <p class="det-sub">Versión ${esc(v.version)}<br>${Math.round(v.size / 1048576)} MB${inst ? `<br>Instalada: ${esc(inst.version)}` : ""}</p>
+        <button id="btn-installs" class="play neutral full"${!have.length ? ' aria-disabled="true" data-tip="No hay versiones instaladas"' : ' data-tip="Versiones instaladas en tu equipo"'}><span>VERSIONES</span></button>
+        <p class="det-sub">Versión ${esc(v.version)}<br>${v.local ? "Solo en este equipo" : `${Math.round(v.size / 1048576)} MB`}</p>
       </div>
     </div>
     <div class="bar" id="bar" hidden><i id="fill"></i></div><p id="bar-msg" class="smsg"></p></div>`;
@@ -366,55 +383,78 @@ function renderDetail() {
   $("#btn-mclog").onclick = () => openGameLog(i);
   $("#btn-folder").onclick = async (e) => {
     if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
-    const r = await L.openFolder({ code: i.code });
+    const r = await L.openFolder({ code: i.code, versionId: target.versionId });
     if (!r.ok) toast(r.error);
   };
 
   $("#btn-play").onclick = async (e) => {
     if (e.currentTarget.getAttribute("aria-disabled") === "true" || busy) return;
-    if (isOutdated(i)) {
+    if (idOf(target) !== v.id || (target.revision || 0) < (v.revision || 0)) {
       const r = await ask({
         title: "Aviso", text: "Aviso: Estás iniciando una versión desactualizada del modpack. ¿Deseas continuar?",
         buttons: [{ key: "go", label: "Continuar" }, { key: "cancel", label: "Cancelar", cls: "neutral" }], focus: "cancel",
       });
       if (r !== "go") return;
     }
-    doPlay(i);
+    doPlay(i, target);
   };
+  $("#btn-installs").onclick = (e) => { if (e.currentTarget.getAttribute("aria-disabled") !== "true") openInstalls(i); };
   $("#btn-install").onclick = (e) => {
     if (e.currentTarget.getAttribute("aria-disabled") === "true" || busy) return;
     doInstall(i, v);
   };
 }
 
-async function doPlay(i) {
-  const inst = installed[i.code], iv = (inst && verOf(i, inst.versionId)) || latest(i);
+async function doPlay(i, target) {
   busy = true; renderDetail();
-  const r = await L.play({ code: i.code, name: i.name, meta: { mc_version: i.mc_version, loader: i.loader, loader_version: iv.loader_version || i.loader_version } });
+  const meta = { mc_version: i.mc_version, loader: i.loader, loader_version: lvOf(i, target) };
+  const r = await L.play({ code: i.code, versionId: target.versionId, name: i.name, meta });
   if (!r.ok) {
     busy = false;
     if (r.expired) return toLogin("Tu sesión expiró. Inicia sesión de nuevo.");
-    renderDetail(); say("#bar-msg", r.error, true); return;
+    renderDetail(); say("#bar-msg", r.error, true);
+    if (r.repairable) offerRepair(i, target.versionId);
+    return;
   }
   playingCode = i.code;
   $("#bar").hidden = true; $("#bar-msg").textContent = "Minecraft se está abriendo."; refresh();
 }
 
 async function doInstall(i, v) {
+  const newest = newestPublic(i)?.id === v.id, old = inLatest(i);
+  let previous;
+  if (newest && old && !instOf(i, v)) {
+    const a = await ask({
+      title: "Actualizar", text: `Tienes la versión ${old.version} instalada. ¿Qué hacemos con ella?`, stack: true, focus: "keep",
+      buttons: [
+        { key: "keep", label: "CONSERVAR Y ACTUALIZAR", desc: `La ${old.version} queda guardada con sus mundos y podrás volver a jugarla desde el selector de versión. La ${v.version} empieza limpia.` },
+        { key: "delete", label: "ELIMINAR Y ACTUALIZAR", cls: "danger", desc: `Borra de tu equipo la ${old.version}, incluidos sus mundos, capturas y ajustes del juego.` },
+        { key: "cancel", label: "CANCELAR", cls: "neutral" },
+      ],
+    });
+    if (a !== "keep" && a !== "delete") return;
+    previous = a;
+  }
   busy = true; renderDetail();
-  const r = await L.install({ code: i.code, name: i.name, versionId: v.id, version: v.version, revision: v.revision || 0, meta: { mc_version: i.mc_version, loader: i.loader, loader_version: v.loader_version || i.loader_version } });
+  const r = await L.install({ code: i.code, name: i.name, versionId: v.id, version: v.version, revision: v.revision || 0, newest, previous, meta: { mc_version: i.mc_version, loader: i.loader, loader_version: v.loader_version || i.loader_version } });
   busy = false;
   if (!r.ok) {
     if (r.expired) return toLogin("Tu sesión expiró. Inicia sesión de nuevo.");
     renderDetail(); say("#bar-msg", r.error, true); return;
   }
-  delete picked[i.code];          
+  picked[i.code] = v.id;
+  Object.keys(banners).filter((k) => k.startsWith(i.code + ":")).forEach((k) => delete banners[k]);
   await refresh(); renderDetail();
   say("#bar-msg", r.warning || `Versión ${v.version} instalada.`, !!r.warning);
 }
 
 L.onStatus((s) => {
-  if (s.done) { busy = false; playingCode = null; renderDetail(); refresh(); return; }
+  if (s.done) {
+    busy = false; playingCode = null; renderDetail(); refresh();
+    const i = s.repair && instances.find((x) => x.code === s.repair.code);
+    if (i) offerRepair(i, s.repair.versionId);
+    return;
+  }
   progress(P_PLAY, s);
 });
 
@@ -433,7 +473,7 @@ function appendGameLog(lines) {
 }
 
 async function openGameLog(i) {
-  const r = await L.gameLog({ code: i.code });
+  const r = await L.gameLog({ code: i.code, versionId: picked[i.code] || latest(i).id });
   if (!r.ok) return toast(r.error || "No se pudo leer la consola.");
   if (r.state === "none") {
     const d = openDialog(`<h3>Consola de Minecraft</h3><p>Esta instancia todavía no se ha abierto. Cuando la inicies, aquí verás lo que escribe el juego, en vivo.</p><div class="btns"><button class="play" data-k="close">Cerrar</button></div>`);
@@ -479,9 +519,9 @@ async function openChangelog(i, v) {
     }
     doc = clCache[key] || null;
   }
-  const inst = installed[i.code];
-  if (!doc && inst && inst.version === v.version) {
-    const r = await L.changelog({ code: i.code });
+  const mine = instOf(i, v);
+  if (!doc && mine) {
+    const r = await L.changelog({ code: i.code, versionId: mine.versionId });
     if (r.ok && r.state === "ok") doc = { text: r.text, truncated: !!r.truncated };
   }
   const body = doc
@@ -528,13 +568,14 @@ async function openSettings(i) {
     <div class="srow"><label class="sl">Argumentos JVM :</label><div class="sc"><textarea id="s-jvm" class="px-in area sm" spellcheck="false" placeholder="JVM ARGUMENTS"></textarea></div></div>
     <div class="srow"><label class="sl">Memoria RAM máxima :</label><div class="sc"><div class="ramrow"><input id="s-ram" class="px-range" type="range"><input id="s-ram-n" class="px-in num" type="number"><span class="unit">MB</span></div><p id="s-hint" class="smsg"></p></div></div>
     <p id="s-err" class="smsg bad"></p>
-    <div class="btns"><button class="play neutral" data-k="cancel">Cancelar</button><button class="play neutral" data-k="reset">Usar globales</button><button class="play" data-k="save">Guardar cambios</button></div>`);
+    <div class="btns">${defaultInstall(i) ? '<button class="play neutral" data-k="repair">Reparar instalacion</button>' : ""}<button class="play neutral" data-k="cancel">Cancelar</button><button class="play neutral" data-k="reset">Usar globales</button><button class="play" data-k="save">Guardar cambios</button></div>`);
   d.classList.add("wide");
   const jvm = $("#s-jvm"), ctl = bindRam($("#s-ram"), $("#s-ram-n"), limits, (mb) => { const h = ramHint(mb, limits); $("#s-hint").className = "smsg" + (h.bad ? " bad" : ""); $("#s-hint").textContent = h.text; });
   jvm.value = settings.jvmArgs; ctl.set(settings.ramMb);
   d.onclick = async (e) => {
     const k = e.target.closest("button[data-k]")?.dataset.k; if (!k) return;
     if (k === "cancel") return closeDialog("cancel");
+    if (k === "repair") { e.stopPropagation(); return openRepair(i, idOf(instOf(i, verOf(i, picked[i.code]) || latest(i)) || defaultInstall(i))); }
     if (k === "reset") { jvm.value = defaults.jvmArgs; ctl.set(defaults.ramMb); return say("#s-err", ""); }
     const w = await L.setSettings({ code: i.code, ramMb: ctl.get(), jvmArgs: jvm.value });
     if (!w.ok) return say("#s-err", w.error, true);
@@ -560,24 +601,36 @@ $("#btn-token").onclick = async () => {
   await L.setToken(t); $("#f-token").value = ""; $("#gh-box").hidden = true;
 };
 
-$("#f-code").onchange = async () => {
-  const code = Number($("#f-code").value), hint = $("#code-hint"), name = $("#f-name");
-  if (!Number.isInteger(code) || code < 1) { hint.textContent = ""; return; }
-  const r = await L.check({ code });
-  if (r.error) { hint.textContent = r.error; return; }
-  if (r.exists) {
-    name.value = r.name; name.readOnly = true;
-    hint.textContent = `La instancia ${code} ya existe (${r.name}). Se agregará una versión nueva.`;
-    $("#loader-box").hidden = true;
-    say("#loader-hint", r.loader
-      ? `Esta instancia usa ${LOADER_NAMES[r.loader]} ${r.loaderVersion} para Minecraft ${r.mcVersion} (se elige solo al crearla).`
-      : "Instancia anterior sin loader guardado: usa el manifest.json del zip o la configuración del launcher.");
-  } else {
-    name.readOnly = false; hint.textContent = `El código ${code} no existe. Se creará una instancia nueva.`;
-    $("#loader-box").hidden = false; say("#loader-hint", "");
-    if (!LV) loadLoaders();
+// Subir instancia: se elige "Nueva instancia" o una existente de la lista
+function fillUploadPick(keep) {
+  const el = $("#f-pick");
+  el.innerHTML = '<option value="new">Nueva instancia</option>' + instances.map((i) => `<option value="${i.code}">${i.code} - ${esc(i.name)}</option>`).join("");
+  el.value = instances.some((i) => String(i.code) === String(keep)) ? String(keep) : "new";
+  pickUpload();
+}
+
+function pickUpload() {
+  const i = instances.find((x) => String(x.code) === $("#f-pick").value), isNew = !i;
+  $("#row-name").hidden = $("#row-code").hidden = $("#loader-box").hidden = !isNew;
+  $("#code-hint").textContent = "";
+  if (isNew) {
+    let code = 1; while (instances.some((x) => x.code === code)) code++;
+    $("#f-code").value = code; $("#f-name").value = "";
+    $("#row-lv").hidden = false; say("#loader-hint", "");
+    if (LV) renderLoaderFields(); else loadLoaders();
+    return;
   }
-};
+  $("#f-code").value = i.code; $("#f-name").value = i.name;
+  $("#row-lv").hidden = !i.loader;
+  if (!i.loader) return say("#loader-hint", "Instancia anterior sin loader guardado: usa el manifest.json del zip o la configuración del launcher.");
+  say("#loader-hint", `${LOADER_NAMES[i.loader]} para Minecraft ${i.mc_version}. Cada versión del modpack puede usar su propia versión del loader.`);
+  if (!LV) return loadLoaders();
+  const d = LV[i.loader], cur = latest(i).loader_version || i.loader_version;
+  const list = (!d ? [] : i.loader === "fabric" ? d.loaders : d.byMc[i.mc_version] || []).map((x) => ({ value: x.version, label: x.version + (x.beta ? " (beta)" : "") }));
+  if (cur && !list.some((x) => x.value === cur)) list.unshift({ value: cur, label: cur });
+  fill("#f-lv", list, cur);
+}
+$("#f-pick").onchange = pickUpload;
 
 const LOADER_NAMES = { fabric: "Fabric", neoforge: "NeoForge" };
 let LV = null;   
@@ -609,7 +662,8 @@ async function loadLoaders() {
   if (!$("#loader-box").hidden) say("#loader-hint", "Cargando versiones disponibles…");
   const r = await L.loaders();
   if (!r.ok) return say("#loader-hint", "No se pudo leer las versiones: " + r.error, true);
-  LV = r; renderLoaderFields();
+  LV = r;
+  if ($("#f-pick").value === "new") renderLoaderFields(); else pickUpload();
   if (!r.neoforge && !r.fabric) say("#loader-hint", "No se pudo conectar con las páginas de los loaders. Revisa tu conexión.", true);
 }
 
@@ -652,19 +706,20 @@ $("#btn-publish").onclick = async () => {
   const isNew = !$("#loader-box").hidden;
   const loader = $("#f-loader").value, mcVersion = $("#f-mc").value, loaderVersion = $("#f-lv").value;
   if (isNew && !(mcVersion && loaderVersion)) return fail("Elige la versión de Minecraft y la del loader (si la lista está vacía, revisa tu conexión).");
+  if (isNew && instances.some((x) => x.code === code)) return fail("Ese código ya está en uso. Elige la instancia en la lista.");
   $("#btn-publish").disabled = true; say("#a-msg", "Preparando…");
-  const r = await L.publish({ name, code, version, file, changelogFile: mdFile, ...(isNew ? { loader, mcVersion, loaderVersion } : {}) });
+  const r = await L.publish({ name, code, version, file, changelogFile: mdFile, ...(isNew ? { loader, mcVersion, loaderVersion } : $("#row-lv").hidden ? {} : { loaderVersion }) });
   $("#btn-publish").disabled = false; $("#a-bar").hidden = true;
   if (!r.ok) return r.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : fail(r.error);
   say("#a-msg", r.created ? `Instancia nueva "${r.name}" publicada con la versión ${version}.` : `Versión ${version} agregada a "${r.name}".`);
   file = null; $("#drop").classList.remove("has"); $("#drop-txt").textContent = DROP_TXT; clearMd();
-  $("#f-ver").value = ""; refresh();
+  $("#f-ver").value = ""; await refresh(); fillUploadPick(isNew ? code : $("#f-pick").value);
 };
 
 // ADMINISTRACION: EDICION Y ELIMINACION DE INSTANCIAS
 function openEdit(code) {
   const i = instances.find((x) => x.code === code); if (!i) return;
-  sel = code; editFile = null; editMd = null; edit = { code, versionId: latest(i).id };
+  sel = code; editFile = null; editMd = null; edit = { code, versionId: latest(i).id, name: i.name };
   showView("edit"); renderList(); renderEdit();
   say("#e-msg", ""); $("#a-bar-e").hidden = true;
   if (!LV) loadLoaders().then(() => !$("#view-edit").hidden && renderEditLoader());
@@ -673,6 +728,7 @@ function openEdit(code) {
 function renderEdit() {
   const i = instances.find((x) => x.code === edit.code); if (!i) return;
   $("#e-title").textContent = i.name;
+  $("#e-name").value = edit.name ?? i.name;
   $("#e-code").innerHTML = instances.map((x) => `<option value="${x.code}"${x.code === i.code ? " selected" : ""}>${x.code}</option>`).join("");
   $("#e-ver").innerHTML = i.instance_versions.map((x) => `<option value="${x.id}"${x.id === edit.versionId ? " selected" : ""}>${esc(x.version)}</option>`).join("");
   $("#e-drop").classList.toggle("has", !!editFile);
@@ -687,7 +743,7 @@ function renderEdit() {
 }
 
 function lockEdit() {
-  ["#e-code", "#e-ver", "#btn-del", "#btn-mod", "#e-pick", "#e-pick-md"].forEach((q) => ($(q).disabled = editBusy));
+  ["#e-name", "#e-code", "#e-ver", "#btn-del", "#btn-mod", "#e-pick", "#e-pick-md"].forEach((q) => ($(q).disabled = editBusy));
   const i = instances.find((x) => x.code === (edit && edit.code));
   $("#e-lv").disabled = editBusy || !(i && i.loader);
 }
@@ -709,6 +765,7 @@ function renderEditLoader() {
 }
 
 $("#e-code").onchange = (e) => { const i = instances.find((x) => x.code === Number(e.target.value)); if (i) openEdit(i.code); };
+$("#e-name").oninput = (e) => { edit.name = e.target.value; };
 $("#e-ver").onchange = (e) => { edit.versionId = Number(e.target.value); renderEdit(); };
 setupDrop($("#e-drop"), $("#e-pick"), (p) => {
   if (!/\.zip$/i.test(p)) return say("#e-msg", "El archivo debe ser un .zip.", true);
@@ -732,9 +789,12 @@ $("#btn-mod").onclick = () => editAction(async () => {
   const i = instances.find((x) => x.code === edit.code), v = i && verOf(i, edit.versionId); if (!v) return;
   const newLv = i.loader ? $("#e-lv").value : "", curLv = v.loader_version || i.loader_version;
   const lvChanged = !!newLv && newLv !== curLv;
-  if (!lvChanged && !editFile && !editMd) return say("#e-msg", "No hay cambios: elige otra versión del loader, arrastra un .zip nuevo o sube un registro de cambios.", true);
+  const name = $("#e-name").value.trim();
+  if (!name) return say("#e-msg", "El nombre no puede quedar vacío.", true);
+  const nameChanged = name !== i.name;
+  if (!lvChanged && !editFile && !editMd && !nameChanged) return say("#e-msg", "No hay cambios que guardar.", true);
   const changedMd = !!editMd;
-  const r = await L.modify({ code: i.code, versionId: v.id, version: v.version, loaderVersion: lvChanged ? newLv : undefined, file: editFile, changelogFile: editMd });
+  const r = await L.modify({ code: i.code, versionId: v.id, version: v.version, name: nameChanged ? name : undefined, loaderVersion: lvChanged ? newLv : undefined, file: editFile, changelogFile: editMd });
   if (!r.ok) return r.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : say("#e-msg", r.error, true);
   editFile = null; editMd = null;
   await refresh(); renderEdit();
@@ -753,7 +813,8 @@ $("#btn-del").onclick = () => editAction(async () => {
       { key: "cancel", label: "CANCELAR", cls: "neutral", desc: "Simplemente te devuelve a la ventana anterior sin modificar nada." },
     ],
   });
-  if (r === "cancel") return;
+  if (r !== "instance" && r !== "version") return;
+  if (r === "instance" && !(await confirmName(i.name))) return;
   say("#e-msg", "Borrando…");
   if (r === "instance") {
     const w = await L.deleteInstance({ code: i.code });
@@ -968,7 +1029,7 @@ let gs = null, gsRam = null;
 async function openSettingsPage() {
   const mod = me && me.role === "moderator";
   $("#box-upload").hidden = !mod;
-  openCustom();
+  openCustom(); fillUploadPick($("#f-pick").value);
   const [g] = await Promise.all([L.getGlobalSettings(), renderInstalls()]);
   if (g.ok) {
     gs = g;
@@ -1068,6 +1129,7 @@ function openSupportPage() {
   $("#sp-reason-select").value = "Solicitud";
   $("#sp-other-wrapper").style.display = "none";
   $("#sp-other-text").value = "";
+  $("#sp-log-row").hidden = true; $("#sp-log").checked = true;
   $("#sp-count").textContent = `0 / ${MSG_MAX}`;
   say("#sp-msg", "");
 }
@@ -1075,6 +1137,7 @@ function openSupportPage() {
 $("#sp-reason-select").onchange = (e) => {
   const value = e.target.value;
   $("#sp-other-wrapper").style.display = value === "OTRO" ? "block" : "none";
+  $("#sp-log-row").hidden = value.toLowerCase() !== "reporte de bugs";
 };
 
 $("#sp-text").oninput = () => { $("#sp-count").textContent = `${$("#sp-text").value.length} / ${MSG_MAX}`; };
@@ -1082,18 +1145,17 @@ $("#sp-text").oninput = () => { $("#sp-count").textContent = `${$("#sp-text").va
 $("#sp-send").onclick = async () => {
   const message = $("#sp-text").value.trim();
   const selectVal = $("#sp-reason-select").value;
-  let finalReason = selectVal;
+  let customReason = "";
 
   if (selectVal === "OTRO") {
-    const customReason = $("#sp-other-text").value.trim();
-    if (!customReason) return say("#sp-msg", "Especifica el motivo de tu mensaje.", true);
-    finalReason = `Otro: ${customReason}`;
+    customReason = $("#sp-other-text").value.trim();
+    if (customReason.length < 3) return say("#sp-msg", "Especifica el motivo de tu mensaje (mínimo 3 caracteres).", true);
   }
 
   if (message.length < 3) return say("#sp-msg", "Escribe tu mensaje antes de enviarlo.", true);
   
   const btn = $("#sp-send"); btn.disabled = true; say("#sp-msg", "Enviando…");
-  const r = await L.support({ action: "send", message, type: finalReason });
+  const r = await L.support({ action: "send", message, type: selectVal === "OTRO" ? "Otro" : selectVal, typeDetail: customReason, attachLog: !$("#sp-log-row").hidden && $("#sp-log").checked });
   btn.disabled = false;
   if (r.ok) { 
     $("#sp-text").value = ""; 
@@ -1134,7 +1196,7 @@ async function loadInbox() {
   $("#inbox-readall").hidden = !inboxUnread;
   say("#inbox-msg", inboxMsgs.length ? "" : "No hay mensajes.");
   $("#inbox-list").innerHTML = inboxMsgs.map((m) => `<div class="mrow">
-      <div class="mrow-l"><div class="mrow-t"><p class="px-h2">${esc(m.type || "Comentario/Idea")}</p>${m.read_at ? "" : '<span class="newtag">NUEVO</span>'}</div>
+      <div class="mrow-l"><div class="mrow-t"><p class="px-h2">${esc(m.type || "Comentario/Idea")}</p>${m.read_at ? "" : '<span class="newtag">NUEVO</span>'}</div>${m.type_detail ? `<span class="muname">Motivo: ${esc(m.type_detail)}</span>` : ""}
       <span class="mrole">${esc(roleName(m.role))}</span><span class="muname">${esc(m.username)}</span></div>
       <button class="play" type="button" data-id="${m.id}">VER MENSAJE</button></div>`).join("");
 }
@@ -1149,10 +1211,10 @@ $("#inbox-list").onclick = (e) => { const b = e.target.closest("button[data-id]"
 
 function openMessage(id) {
   const m = inboxMsgs.find((x) => x.id === id); if (!m) return;
-  const d = openDialog(`<h3>${esc(m.type || "Comentario/Idea")}</h3>
+  const d = openDialog(`<h3>${esc(m.type || "Comentario/Idea")}</h3>${m.type_detail ? `<p class="msgmeta">Motivo: ${esc(m.type_detail)}</p>` : ""}
     <p class="msgmeta">${esc(roleName(m.role))} · ${esc(m.username)} · ${esc(new Date(m.created_at).toLocaleString("es"))}${m.read_at ? ` · Leído${m.read_by_name ? " por " + esc(m.read_by_name) : ""}` : ""}</p>
     <div class="msgview">${esc(m.message)}</div>
-    <div class="btns"><button class="play danger" data-k="del">Eliminar</button><button class="play neutral" data-k="close">Cerrar</button></div>`);
+    <div class="btns">${m.has_log ? '<button class="play neutral" data-k="log">Copiar log</button>' : ""}<button class="play danger" data-k="del">Eliminar</button><button class="play neutral" data-k="close">Cerrar</button></div>`);
   d.classList.add("wide");
   if (!m.read_at) L.support({ action: "markRead", ids: [id] }).then(() => loadInbox());   
   
@@ -1161,6 +1223,7 @@ function openMessage(id) {
       e.stopPropagation();
       const k = e.target.closest("button[data-k]")?.dataset.k; if (!k) return;
       if (k === "close") return closeDialog("cancel");
+      if (k === "log") return copyMessageLog(id);
       const c = await ask({ title: "Eliminar mensaje", text: "¿Eliminar este mensaje?", detail: "Se borra por completo y no se puede deshacer.",
         buttons: [{ key: "del", label: "ELIMINAR", cls: "danger" }, { key: "cancel", label: "CANCELAR", cls: "neutral" }], focus: "cancel" });
       if (c !== "del") return;

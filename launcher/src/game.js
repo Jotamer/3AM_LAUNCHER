@@ -7,6 +7,7 @@ const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
 const { Client } = require("minecraft-launcher-core");
 const { dataDir, instancesDir } = require("./store");
+const installs = require("./installs");
 
 
 
@@ -260,14 +261,27 @@ function listJars(dir) {
   try { return fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".jar")); } catch { return []; }
 }
 
-function hasMods(code) {
-  return listJars(path.join(dirs().instances, String(code), "mods")).length > 0;
+// Comprueba que haya espacio antes de descargar (zip + extracción + instalación)
+function checkSpace(size, target) {
+  if (!size || !fs.statfsSync) return;
+  const { tmp } = dirs();
+  ensure(tmp); ensure(target);
+  const free = (d) => { const s = fs.statfsSync(d); return s.bavail * s.bsize; };
+  const same = fs.statSync(tmp).dev === fs.statSync(target).dev;
+  const needs = same ? [[tmp, size * 4]] : [[tmp, size * 2.5], [target, size * 1.5]];
+  for (const [d, bytes] of needs) {
+    const need = bytes + 200 * 1048576;
+    if (free(d) < need) throw new Error(`No hay espacio suficiente en el disco ${path.parse(d).root}: se necesitan ${(need / 1073741824).toFixed(1)} GB libres y quedan ${(free(d) / 1073741824).toFixed(1)} GB.`);
+  }
 }
 
-async function installInstance(code, info, status) {
-  const { instances, tmp } = dirs();
-  const dir = ensure(path.join(instances, String(code)));
+// folder = carpeta de destino ("latest" o el número de versión). previous = qué hacer con lo que había en "latest":
+// "keep" (pasa a la carpeta de su versión), "delete" (se elimina) o nada (se actualiza en el sitio).
+async function installInstance(code, info, status, { folder, previous, meta }) {
+  const { tmp } = dirs();
+  const dir = installs.dirOf(code, folder);
   ensure(tmp);
+  checkSpace(info.size, installs.codeDir(code));
   const zip = path.join(tmp, `inst-${code}.zip`);
   const staging = path.join(tmp, `inst-${code}-extract`);
 
@@ -286,17 +300,24 @@ async function installInstance(code, info, status) {
       throw new Error(`El zip no contiene una carpeta "mods". Contenido en la raíz: ${top}`);
     }
 
-    fs.rmSync(path.join(dir, "mods"), { recursive: true, force: true });
-    fs.cpSync(root, dir, { recursive: true, force: true });
+    if (listJars(path.join(root, "mods")).length === 0) throw new Error('La carpeta "mods" del modpack no contiene ningún .jar.');
 
-    const rootManifest = path.join(staging, "manifest.json");
-    if (root !== staging && fs.existsSync(rootManifest) && !fs.existsSync(path.join(dir, "manifest.json"))) {
-      fs.copyFileSync(rootManifest, path.join(dir, "manifest.json"));
-    }
+    // Recién ahora (descarga y extracción completas) se toca la versión instalada
+    const undo = setAside(code, dir, folder, previous);
+    try {
+      ensure(dir);
+      fs.rmSync(path.join(dir, "mods"), { recursive: true, force: true });
+      fs.cpSync(root, dir, { recursive: true, force: true });
 
-    const jars = listJars(path.join(dir, "mods"));
-    console.log(`[Instalación] Raíz del modpack: ${root} | mods instalados: ${jars.length}`);
-    if (jars.length === 0) throw new Error('La carpeta "mods" del modpack no contiene ningún .jar.');
+      const rootManifest = path.join(staging, "manifest.json");
+      if (root !== staging && fs.existsSync(rootManifest) && !fs.existsSync(path.join(dir, "manifest.json"))) {
+        fs.copyFileSync(rootManifest, path.join(dir, "manifest.json"));
+      }
+
+      installs.writeMeta(dir, { ...meta, mods: await installs.modManifest(dir) });
+    } catch (e) { undo.restore(); throw e; }
+    undo.commit();
+    console.log(`[Instalación] Raíz del modpack: ${root} | destino: ${dir}`);
   } catch (err) {
     const kept = path.join(tmp, `inst-${code}.failed.zip`);
     try { fs.rmSync(kept, { force: true }); fs.renameSync(zip, kept); } catch {}
@@ -305,6 +326,23 @@ async function installInstance(code, info, status) {
     fs.rmSync(zip, { force: true });
     fs.rmSync(staging, { recursive: true, force: true });
   }
+}
+
+function setAside(code, dir, folder, previous) {
+  const none = { restore() {}, commit() {} };
+  if (folder !== "latest" || !previous || !fs.existsSync(dir)) return none;
+  let target = path.join(installs.codeDir(code), ".old");
+  if (previous === "keep") {
+    const name = installs.folderName(installs.readMeta(dir)?.version || "anterior");
+    target = installs.dirOf(code, name);
+    for (let n = 2; fs.existsSync(target); n++) target = installs.dirOf(code, `${name}-${n}`);
+  } else fs.rmSync(target, { recursive: true, force: true });
+  try { fs.renameSync(dir, target); }
+  catch { throw new Error("No se pudo mover la versión anterior. Cierra las ventanas o programas que estén usando su carpeta e inténtalo de nuevo."); }
+  return {
+    restore() { fs.rmSync(dir, { recursive: true, force: true }); fs.renameSync(target, dir); },
+    commit() { if (previous === "delete") fs.rmSync(target, { recursive: true, force: true }); },
+  };
 }
 
 function removeInstance(code) {
@@ -317,8 +355,7 @@ function removeInstance(code) {
   fs.rmSync(path.join(tmp, `inst-${n}-extract`), { recursive: true, force: true });
 }
 
-function readBanner(code) {
-  const dir = path.join(dirs().instances, String(Number(code)));
+function readBanner(dir) {
   const types = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
   for (const ext of Object.keys(types)) {
     const f = path.join(dir, `modpack-banner.${ext}`);
@@ -329,8 +366,8 @@ function readBanner(code) {
   return null;
 }
 
-function readManifest(code) {
-  try { return JSON.parse(fs.readFileSync(path.join(dirs().instances, String(code), "manifest.json"), "utf8")); } catch { return {}; }
+function readManifest(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")); } catch { return {}; }
 }
 
 function offlineUuid(name) {
@@ -360,8 +397,8 @@ function neoForgeJvmArgs(versionId, shared) {
     .filter((a) => !a.includes("${") && a !== "-cp");
 }
 
-function launch({ code, mc, nf, loader = "neoforge", versionId, javaw, user, memory, extraJvmArgs = [], onClose, onLog }) {
-  const { shared, instances } = dirs();
+function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, user, memory, extraJvmArgs = [], onClose, onLog }) {
+  const { shared } = dirs();
   const launcher = new Client();
 
   launcher.on("debug", (e) => { console.log("[MLC Debug]:", e); if (onLog) onLog("l", String(e)); });   
@@ -374,7 +411,7 @@ function launch({ code, mc, nf, loader = "neoforge", versionId, javaw, user, mem
   const uuid = offlineUuid(user);
 
   console.log("Iniciando lanzamiento con Javaw en:", javaw);
-  console.log("Directorio de instancia:", path.join(instances, String(code)));
+  console.log("Directorio de instancia:", gameDir);
 
   const custom = versionId || `neoforge-${nf}`;
   const jvmArgs = loader === "fabric" ? [] : neoForgeJvmArgs(custom, shared);
@@ -402,7 +439,7 @@ function launch({ code, mc, nf, loader = "neoforge", versionId, javaw, user, mem
     version: { number: mc, type: "release", custom },
     memory: { max: memory, min: memory },
     customArgs: [...jvmArgs, ...performanceArgs, ...extraJvmArgs],
-    overrides: { gameDirectory: path.join(instances, String(code)) },
+    overrides: { gameDirectory: gameDir },
   });
 }
 
@@ -475,4 +512,4 @@ async function ensureLoader({ loader, mc, loaderVersion, javaw, status }) {
 
 
 // EXPORTACION DE MODULO
-module.exports = { ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, hasMods, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava };
+module.exports = { ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava, dirs };

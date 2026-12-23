@@ -6,6 +6,7 @@
     terminal: [27, 19, "M0 0h27v1h-27zM0 1h1v1h-1zM26 1h1v1h-1zM0 2h1v1h-1zM26 2h1v1h-1zM0 3h1v1h-1zM26 3h1v1h-1zM0 4h1v1h-1zM4 4h3v1h-3zM26 4h1v1h-1zM0 5h1v1h-1zM5 5h3v1h-3zM26 5h1v1h-1zM0 6h1v1h-1zM6 6h3v1h-3zM26 6h1v1h-1zM0 7h1v1h-1zM7 7h3v1h-3zM26 7h1v1h-1zM0 8h1v1h-1zM6 8h3v1h-3zM26 8h1v1h-1zM0 9h1v1h-1zM5 9h3v1h-3zM13 9h8v1h-8zM26 9h1v1h-1zM0 10h1v1h-1zM4 10h3v1h-3zM13 10h8v1h-8zM26 10h1v1h-1zM0 11h1v1h-1zM26 11h1v1h-1zM0 12h1v1h-1zM26 12h1v1h-1zM0 13h1v1h-1zM26 13h1v1h-1zM0 14h1v1h-1zM26 14h1v1h-1zM0 15h1v1h-1zM26 15h1v1h-1zM0 16h1v1h-1zM26 16h1v1h-1zM0 17h27v1h-27zM0 18h27v1h-27z"],
     chev: [17, 10, "M0 0h4v1h-4zM13 0h4v1h-4zM0 1h5v1h-5zM12 1h5v1h-5zM1 2h5v1h-5zM11 2h5v1h-5zM2 3h4v1h-4zM11 3h4v1h-4zM3 4h4v1h-4zM10 4h4v1h-4zM4 5h4v1h-4zM9 5h4v1h-4zM4 6h9v1h-9zM5 7h7v1h-7zM6 8h5v1h-5zM7 9h3v1h-3z"],
     excl: [6, 19, "M0 0h6v12H0zM0 14h6v5H0z"],
+    headset: [22, 20, "M5 0h12v1h-12zM3 1h2v1h-2zM17 1h2v1h-2zM2 2h2v1h-2zM18 2h2v1h-2zM1 3h2v1h-2zM19 3h2v1h-2zM1 4h2v1h-2zM19 4h2v1h-2zM1 5h2v1h-2zM19 5h2v1h-2zM1 6h2v1h-2zM19 6h2v1h-2zM1 7h2v1h-2zM19 7h2v1h-2zM1 8h2v1h-2zM19 8h2v1h-2zM0 9h6v1h-6zM16 9h6v1h-6zM0 10h6v1h-6zM16 10h6v1h-6zM0 11h6v1h-6zM16 11h6v1h-6zM0 12h6v1h-6zM16 12h6v1h-6zM0 13h6v1h-6zM16 13h6v1h-6zM0 14h6v1h-6zM16 14h6v1h-6zM0 15h6v1h-6zM16 15h6v1h-6zM0 16h6v1h-6zM16 16h6v1h-6zM18 17h2v1h-2zM18 18h2v1h-2zM10 19h10v1h-10z"],
     arrow: [10, 8, "M3 0h1v1h-1zM2 1h2v1h-2zM1 2h3v1h-3zM0 3h10v1h-10zM0 4h10v1h-10zM1 5h3v1h-3zM2 6h2v1h-2zM3 7h1v1h-1z"],
   };
   const svg = (name) => {

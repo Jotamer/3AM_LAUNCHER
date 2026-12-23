@@ -3,7 +3,7 @@ import { db, json, requireUser } from "../_shared/common.ts";
 const LOADER_VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
 
 // Solo moderadores. Corrige o elimina instancias y versiones ya publicadas.
-//   modify         -> cambia la versión del loader y/o reemplaza el .zip de UNA versión
+//   modify         -> cambia el nombre de la instancia, la versión del loader y/o reemplaza el .zip de UNA versión
 //   deleteVersion  -> borra UNA versión (si era la última, la instancia también se borra)
 //   deleteInstance -> borra la instancia y todas sus versiones (libera el código)
 // Devuelve los datos que el launcher necesita para limpiar GitHub con el token del moderador.
@@ -46,6 +46,8 @@ Deno.serve(async (req) => {
 
   if (b.action === "modify") {
     const patch: Record<string, unknown> = {};
+    // El nombre es de la instancia completa, no de una versión
+    const name = typeof b.name === "string" ? b.name.trim().slice(0, 60) : "";
     if (b.loaderVersion !== undefined && b.loaderVersion !== null && b.loaderVersion !== "") {
       if (!inst.loader) return json({ error: "Esta instancia no tiene loader guardado; no se puede cambiar su versión" }, 400);
       if (typeof b.loaderVersion !== "string" || !LOADER_VERSION.test(b.loaderVersion)) return json({ error: "Versión del loader inválida" }, 400);
@@ -61,7 +63,12 @@ Deno.serve(async (req) => {
     }
     // El registro de cambios se puede agregar o reemplazar sin tocar el .zip (no obliga a los jugadores a reinstalar).
     if (b.changelogAssetId) patch.changelog_asset_id = Number(b.changelogAssetId);
-    if (!Object.keys(patch).length) return json({ error: "No hay cambios que guardar" }, 400);
+    if (!Object.keys(patch).length && !name) return json({ error: "No hay cambios que guardar" }, 400);
+    if (name) {
+      const { error } = await db.from("instances").update({ name }).eq("code", code);
+      if (error) return json({ error: error.message }, 500);
+    }
+    if (!Object.keys(patch).length) return json({ ok: true, version: v.version, oldAssetId: null, oldChangelogAssetId: null, replaced: false });
     patch.updated_at = new Date().toISOString();   // cuenta como "actualizada" para la instancia destacada automática
 
     const { error } = await db.from("instance_versions").update(patch).eq("id", versionId);

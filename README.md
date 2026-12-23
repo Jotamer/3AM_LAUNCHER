@@ -23,7 +23,7 @@ minecraft-launcher/
    ├─ main.js / preload.js
    ├─ src/                   <- API, GitHub, Java/NeoForge/juego
    ├─ build/icon.ico         <- icono del .exe (generado desde el logo)
-   └─ renderer/              <- interfaz (logo.png = logo del launcher, ícono de la ventana y avatar)
+   └─ renderer/              <- interfaz (logos/ = logo del launcher en cada color)
 ```
 
 ## Herramientas
@@ -186,5 +186,17 @@ o limita el puerto del servidor por firewall/VPN a los jugadores de confianza.
 
 ## Pendiente / puntos de riesgo
 - El arranque de NeoForge con `minecraft-launcher-core` es lo más probable que necesite ajustes. Plan B: `@xmcl/core`.
-- No hay todavía: empaquetado `.exe` (`npm run dist`), auto-actualización del launcher, entrada directa al servidor.
+- No hay todavía: entrada directa al servidor.
 - La tabla `users` conserva el campo `minecraft_uuid` para poder volver al login premium de Microsoft más adelante.
+
+## Publicar una actualización del launcher (desde 1.3.0)
+El launcher busca actualizaciones en los Releases del repositorio **público** `Jotamer/launcher-releases`
+(el de modpacks es privado y los jugadores no deben tener un token). Se configura en `launcher/package.json` > `build.publish`.
+
+1. Sube el número de `version` en `launcher/package.json` y agrega su sección `## x.y.z` al principio de `launcher/cambios.md`
+   (es lo que ven los jugadores después de actualizar).
+2. `cd launcher`, `npm install`, `npm run dist`.
+3. En `launcher-releases` crea un Release con el tag `vX.Y.Z` y adjunta de `launcher/dist/`: el `.exe`, el `.exe.blockmap` y `latest.yml`.
+4. Publícalo (no como borrador ni prerelease).
+
+Cambios de la base para 1.3.0: ejecuta `supabase/update-log.sql` y luego `npx supabase functions deploy --no-verify-jwt`.

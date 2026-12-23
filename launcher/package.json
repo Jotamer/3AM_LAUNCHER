@@ -1,6 +1,6 @@
 {
   "name": "3am-launcher",
-  "version": "1.1.5",
+  "version": "1.3.0",
   "description": "LAUNCHER DE MINECRAFT DE 3AM STUDIOS",
   "author": "Mister_Jota",
   "main": "main.js",
@@ -9,7 +9,7 @@
     "dist": "electron-builder --win"
   },
   "dependencies": {
-    "extract-zip": "^2.0.1",
+    "electron-updater": "^6.8.12",
     "minecraft-launcher-core": "^3.18.2",
     "discord-rpc": "^4.0.1"
   },
@@ -27,15 +27,20 @@
       "target": "nsis",
       "icon": "build/icon.ico"
     },
+    "publish": [
+      { "provider": "github", "owner": "Jotamer", "repo": "launcher-releases" }
+    ],
     
     "files": [
       "main.js",
       "preload.js",
       "config.json",
+      "cambios.md",
       "src/**",
       "renderer/**"
     ],
     "nsis": {
+      "artifactName": "3AM-Launcher-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,

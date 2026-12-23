@@ -49,7 +49,11 @@ Deno.serve(async (req) => {
     const { error } = await db.from("instances").insert({ code, name, mc_version: mcVersion, loader, loader_version: loaderVersion });
     if (error) return json({ error: error.message }, 500);
   }
+  // Cada versión del modpack guarda su propia versión del loader
+  if (loaderVersion && !LOADER_VERSION.test(loaderVersion)) return json({ error: "Versión del loader inválida" }, 400);
+
   const { error } = await db.from("instance_versions").insert({
+    loader_version: loaderVersion || inst?.loader_version || null,
     instance_code: code,
     version,
     channel: version.startsWith("testing ") ? "testing" : "stable",

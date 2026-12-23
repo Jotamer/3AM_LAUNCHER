@@ -74,8 +74,7 @@
       </nav>
       <div class="side-foot">
         <button id="nav-support" class="nav-btn" type="button">
-          <!-- Ícono Lucide Headset para Soporte -->
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="pxi"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          <i data-icon="headset"></i>
           <span id="inbox-label">SOPORTE</span>
         </button>
         <button id="nav-opts" class="nav-btn" type="button"><i data-icon="gear"></i><span>AJUSTES</span></button>
@@ -145,15 +144,16 @@
               <i data-icon="chev"></i>
             </div>
             <!-- Campo desplegable para "Otro" -->
-            <div id="sp-other-wrapper" style="display: none; margin-top: 6px;">
+            <div id="sp-other-wrapper">
               <input id="sp-other-text" class="px-in" type="text" placeholder="Especifica el motivo de tu mensaje..." maxlength="60">
             </div>
           </div>
 
-          <p class="px-note" style="margin: 6px 0;">Escribe lo que quieras comentarle al staff del launcher. Solo lo pueden ver los moderadores.</p>
+          <p class="px-note">Escribe lo que quieras comentarle al staff del launcher. Solo lo pueden ver los moderadores.</p>
 
           <textarea id="sp-text" class="px-in area" maxlength="1000" placeholder="Escribe tu mensaje..."></textarea>
           <p id="sp-count" class="smsg right">0 / 1000</p>
+          <label id="sp-log-row" class="checkrow" hidden><input id="sp-log" type="checkbox" checked> Adjuntar el registro de la última sesión de juego</label>
 
           <!-- Botón de envío a la DERECHA -->
           <div class="sp-row-bottom">
@@ -242,13 +242,14 @@
                 <div class="sbtns"><button id="btn-token" class="play neutral sm" type="button">GUARDAR TOKEN</button></div>
               </div>
             </div>
-            <div class="srow"><label class="sl">Nombre de instancia :</label><div class="sc"><input id="f-name" class="px-in" type="text" maxlength="60"></div></div>
-            <div class="srow"><label class="sl">Código de instancia :</label><div class="sc"><input id="f-code" class="px-in" type="number" min="1" step="1"><p id="code-hint" class="smsg"></p></div></div>
+            <div class="srow"><label class="sl">Instancia :</label><div class="sc"><div class="selwrap"><select id="f-pick" class="px-in"></select><i data-icon="chev"></i></div></div></div>
+            <div id="row-name" class="srow"><label class="sl">Nombre de instancia :</label><div class="sc"><input id="f-name" class="px-in" type="text" maxlength="60"></div></div>
+            <div id="row-code" class="srow"><label class="sl">Código de instancia :</label><div class="sc"><input id="f-code" class="px-in" type="number" min="1" step="1"><p id="code-hint" class="smsg"></p></div></div>
             <div id="loader-box">
               <div class="srow"><label class="sl">Loader :</label><div class="sc"><div class="selwrap"><select id="f-loader" class="px-in"><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select><i data-icon="chev"></i></div></div></div>
               <div class="srow"><label class="sl">Versión de Minecraft :</label><div class="sc"><div class="selwrap"><select id="f-mc" class="px-in"></select><i data-icon="chev"></i></div></div></div>
-              <div class="srow"><label class="sl">Versión del loader :</label><div class="sc"><div class="selwrap"><select id="f-lv" class="px-in"></select><i data-icon="chev"></i></div></div></div>
             </div>
+            <div id="row-lv" class="srow"><label class="sl">Versión del loader :</label><div class="sc"><div class="selwrap"><select id="f-lv" class="px-in"></select><i data-icon="chev"></i></div></div></div>
             <p id="loader-hint" class="smsg pad"></p>
             <div class="srow"><label class="sl">Versión :</label><div class="sc"><input id="f-ver" class="px-in" type="text" placeholder="1.1.1 o testing 1.1.1"></div></div>
             <div class="srow">
@@ -343,17 +344,18 @@
         <div class="boxes">
           <section class="sbox">
             <h3 class="sbox-t">MODIFICAR INSTANCIA</h3>
+            <div class="srow"><label class="sl">Nombre de instancia :</label><div class="sc"><input id="e-name" class="px-in" type="text" maxlength="60"></div></div>
             <div class="srow">
               <label class="sl">Código de instancia :</label>
               <div class="sc"><div class="selwrap"><select id="e-code" class="px-in"></select><i data-icon="chev"></i></div></div>
             </div>
             <div class="srow">
-              <label class="sl">Versión del loader :</label>
-              <div class="sc"><div class="selwrap"><select id="e-lv" class="px-in"></select><i data-icon="chev"></i></div></div>
-            </div>
-            <div class="srow">
               <label class="sl">Versión :</label>
               <div class="sc"><div class="selwrap"><select id="e-ver" class="px-in"></select><i data-icon="chev"></i></div></div>
+            </div>
+            <div class="srow">
+              <label class="sl">Versión del loader :</label>
+              <div class="sc"><div class="selwrap"><select id="e-lv" class="px-in"></select><i data-icon="chev"></i></div></div>
             </div>
             <p id="e-hint" class="smsg pad"></p>
             <div class="srow">
@@ -370,13 +372,13 @@
             <div class="srow center">
               <div class="sc wide">
                 <div class="sbtns mid">
-                  <button id="btn-del" class="play danger sm" type="button">BORRAR INSTANCIA</button>
                   <button id="btn-mod" class="play sm" type="button">MODIFICAR INSTANCIA</button>
                 </div>
                 <div class="bar" id="a-bar-e" hidden><i id="a-fill-e"></i></div>
                 <p id="e-msg" class="smsg"></p>
               </div>
             </div>
+            <div class="srow danger-zone"><label class="sl">Zona de borrado :</label><div class="sc"><button id="btn-del" class="play danger sm" type="button">BORRAR INSTANCIA</button><p class="smsg">Puedes borrar solo una versión o la instancia completa. Se pide confirmación.</p></div></div>
           </section>
         </div>
       </div>
@@ -385,9 +387,10 @@
   <div id="overlay" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
   <div id="tip" hidden></div>
   <div id="toast" hidden></div>
-  <div class="px-version">3AM Studios Launcher<br>Versión <span id="app-ver">1.1.5</span></div>
+  <div class="px-version">3AM Studios Launcher<br>Versión <span id="app-ver">1.3.0</span></div>
   <script src="icons.js"></script>
   <script src="markdown.js"></script>
+  <script src="features.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
