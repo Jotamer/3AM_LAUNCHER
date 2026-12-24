@@ -60,81 +60,33 @@ async function sizeOf(dir) {
   return total;
 }
 
-// ---- Reorganización de instalaciones antiguas (instances/<id>/mods) hacia "latest"
-const isBackup = (name) => /-respaldo(-\d+)?$/.test(name);
-const SYSTEM = new Set(["latest", "persistent_data", "desktop.ini", "Thumbs.db"]);
-
-// Lo que todavía está suelto en la carpeta de la instancia (sin respaldos, temporales ni carpetas de versión)
-const legacyEntries = (root) => fs.readdirSync(root, { withFileTypes: true })
-  .filter((e) => {
-    if (SYSTEM.has(e.name) || isBackup(e.name) || /^\.(new|old)(-|$)/.test(e.name)) return false;
-    const full = path.join(root, e.name);
-    return !(e.isDirectory() && (fs.existsSync(path.join(full, META)) || fs.existsSync(path.join(full, "mods"))));
-  })
-  .map((e) => e.name)
-  .sort((a, b) => (a === "mods") - (b === "mods"));
-
-const backupName = (src) => {
-  let target = `${src}-respaldo`;
-  for (let n = 2; fs.existsSync(target); n++) target = `${src}-respaldo-${n}`;
-  return target;
-};
-
-// Mueve un elemento a "latest" sin sobrescribir ni borrar nada
-function moveEntry(root, latest, name) {
-  const src = path.join(root, name), dest = path.join(latest, name);
-  if (!fs.existsSync(dest)) return fs.renameSync(src, dest);
-  // Los mods de dos versiones no se mezclan: si "latest" ya tiene, los antiguos solo quedan de respaldo
-  if (!(name === "mods" && hasMods(latest))) fs.cpSync(src, dest, { recursive: true, force: false });
-  fs.renameSync(src, backupName(src));
-}
-
-// "mods" bloqueada: se copia para que la instancia se pueda jugar. Se arma aparte para no dejarla a medias.
-function copyLockedMods(root, latest) {
-  const dest = path.join(latest, "mods");
-  if (hasMods(latest) || fs.existsSync(dest)) return;
-  const partial = path.join(latest, "mods.parcial");
-  fs.cpSync(path.join(root, "mods"), partial, { recursive: true, force: true });
-  fs.renameSync(partial, dest);
-}
-
-// Actualizaciones cortadas a la mitad: se descarta lo nuevo y se recupera lo anterior
-function recoverUpdates(root) {
-  const latest = path.join(root, "latest"), old = path.join(root, ".old");
-  for (const n of fs.readdirSync(root)) {
-    const m = /^\.(new|old)-(.+)$/.exec(n);
-    if (!m) continue;
-    const target = path.join(root, m[2]);
-    if (m[1] === "old" && !fs.existsSync(target)) fs.renameSync(path.join(root, n), target);
-    else fs.rmSync(path.join(root, n), { recursive: true, force: true });
-  }
-  if (!fs.existsSync(old)) return;
-  if (readMeta(latest)) fs.rmSync(old, { recursive: true, force: true });
-  else { fs.rmSync(latest, { recursive: true, force: true }); fs.renameSync(old, latest); }
-}
-
-// Se ejecuta al abrir el launcher. Lo que falle queda donde está y se reintenta en el siguiente inicio.
+// Al abrir el launcher: pasa las instalaciones antiguas (instances/<id>/mods) a "latest" y recupera actualizaciones cortadas
 function migrate(legacy = {}) {
-  const warn = (what, e) => console.warn(`[Carpetas] ${what}:`, e.message);
   for (const code of codes()) {
-    const root = codeDir(code), latest = path.join(root, "latest");
-    try { recoverUpdates(root); } catch (e) { warn(`Instancia ${code}, actualización pendiente`, e); }
+    const root = codeDir(code);
     try {
-      const entries = legacyEntries(root);
-      if (!entries.length) continue;
+      const old = path.join(root, ".old"), latest = path.join(root, "latest");
+      // Cambios de carpeta cortados a la mitad: se descarta lo nuevo y se recupera lo anterior
+      for (const n of fs.readdirSync(root)) {
+        const m = /^\.(new|old)-(.+)$/.exec(n);
+        if (!m) continue;
+        const target = path.join(root, m[2]);
+        if (m[1] === "old" && !fs.existsSync(target)) fs.renameSync(path.join(root, n), target);
+        else fs.rmSync(path.join(root, n), { recursive: true, force: true });
+      }
+      if (fs.existsSync(old)) {
+        if (readMeta(latest)) fs.rmSync(old, { recursive: true, force: true });
+        else { fs.rmSync(latest, { recursive: true, force: true }); fs.renameSync(old, latest); }
+      }
+      if (!fs.existsSync(path.join(root, "mods"))) continue;
+      const versions = new Set(Object.values(legacy).map((v) => folderName(v.version || "")));
+      const entries = fs.readdirSync(root).filter((n) => n !== "latest" && n !== "persistent_data" && !(versions.has(n) && readMeta(path.join(root, n))));
       fs.mkdirSync(latest, { recursive: true });
-      for (const name of entries) {
-        try { moveEntry(root, latest, name); }
-        catch (e) {
-          warn(`Instancia ${code}, no se pudo mover "${name}"`, e);
-          if (name === "mods") { try { copyLockedMods(root, latest); } catch (e2) { warn(`Instancia ${code}, no se pudo copiar "mods"`, e2); } }
-        }
-      }
-      if (!fs.existsSync(path.join(latest, META))) {
-        const rec = legacy[code] || {};
-        writeMeta(latest, { versionId: rec.versionId ?? null, version: rec.version || "anterior", revision: rec.revision || 0 });
-      }
-    } catch (e) { warn(`No se pudo reorganizar la instancia ${code}`, e); }
+      entries.sort((a, b) => (a === "mods") - (b === "mods"));   // "mods" al final: si se corta, se reintenta
+      for (const n of entries) fs.renameSync(path.join(root, n), path.join(latest, n));
+      const rec = legacy[code] || {};
+      writeMeta(latest, { versionId: rec.versionId ?? null, version: rec.version || "anterior", revision: rec.revision || 0 });
+    } catch (e) { console.warn(`[Carpetas] No se pudo reorganizar la instancia ${code}:`, e.message); }
   }
 }
 

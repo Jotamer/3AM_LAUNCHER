@@ -20,8 +20,6 @@
 - No se puede jugar ni instalar mientras se mueve la carpeta de instancias.
 - Si falla la subida de una versión, se puede volver a intentar.
 
-- Al reorganizar las carpetas antiguas, una carpeta bloqueada ya no detiene las demás ni se sobrescribe nada: lo repetido queda como `-respaldo`.
-
 **Solución de problemas**
 
 - Si Minecraft no inicia por archivos vacíos o dañados, aparece un aviso para repararlos con una barra de progreso.
