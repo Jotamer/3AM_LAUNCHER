@@ -18,12 +18,19 @@ const readJson = (n, fallback) => {
   try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return fallback; }
 };
 
-const writeJson = (n, v) => fs.writeFileSync(file(n), JSON.stringify(v, null, 2));
+// Escribe aparte y renombra: un apagado a mitad no deja el archivo cortado
+const writeAtomic = (dest, data) => {
+  const tmp = dest + ".tmp";
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, dest);
+};
+
+const writeJson = (n, v) => writeAtomic(file(n), JSON.stringify(v, null, 2));
 
 
 
 // SEGURIDAD Y SECRETOS
-const saveSecret = (name, value) => fs.writeFileSync(file(name + ".bin"), safeStorage.encryptString(value));
+const saveSecret = (name, value) => writeAtomic(file(name + ".bin"), safeStorage.encryptString(value));
 
 const loadSecret = (name) => {
   try { return safeStorage.decryptString(fs.readFileSync(file(name + ".bin"))); } catch { return null; }
@@ -59,4 +66,4 @@ const setInstancesDir = (d) => {
 
 
 // EXPORTACION DE MODULO
-module.exports = { readJson, writeJson, saveSecret, loadSecret, deleteSecret, dataDir, defaultInstancesDir, instancesDir, setInstancesDir };
+module.exports = { writeAtomic, readJson, writeJson, saveSecret, loadSecret, deleteSecret, dataDir, defaultInstancesDir, instancesDir, setInstancesDir };

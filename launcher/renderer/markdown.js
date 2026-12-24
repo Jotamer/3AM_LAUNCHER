@@ -76,7 +76,7 @@
       const rest = body.slice(1), min = Math.min(...rest.filter((l) => l.trim()).map(indentOf), Infinity);
       const inner = [body[0], ...rest.map((l) => (l.trim() ? l.slice(Math.min(min, indentOf(l))) : ""))];
       let task = "";
-      const t = /^\[( \vert{}x\vert{}X)\]\s+/.exec(inner[0]);
+      const t = /^\[( |x|X)\]\s+/.exec(inner[0]);
       if (t) { task = `<input type="checkbox" disabled${t[1] === " " ? "" : " checked"}> `; inner[0] = inner[0].slice(t[0].length); }
       html += "<li>" + task + blocks(inner).replace(/^<p>([\s\S]*?)<\/p>/, "$1") + "</li>";
     }

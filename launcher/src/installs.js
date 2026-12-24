@@ -2,7 +2,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { instancesDir } = require("./store");
+const { instancesDir, writeAtomic } = require("./store");
 
 const META = ".3am.json";
 const codeDir = (code) => path.join(instancesDir(), String(Number(code)));
@@ -12,7 +12,7 @@ const dirOf = (code, folder) => {
   return path.join(codeDir(code), folder);
 };
 const readMeta = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, META), "utf8")); } catch { return null; } };
-const writeMeta = (dir, meta) => fs.writeFileSync(path.join(dir, META), JSON.stringify(meta));
+const writeMeta = (dir, meta) => writeAtomic(path.join(dir, META), JSON.stringify(meta));
 const hasMods = (dir) => { try { return fs.readdirSync(path.join(dir, "mods")).some((f) => /\.jar$/i.test(f)); } catch { return false; } };
 const subDirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
 const codes = () => subDirs(instancesDir()).filter((n) => /^\d+$/.test(n));
@@ -66,13 +66,21 @@ function migrate(legacy = {}) {
     const root = codeDir(code);
     try {
       const old = path.join(root, ".old"), latest = path.join(root, "latest");
+      // Cambios de carpeta cortados a la mitad: se descarta lo nuevo y se recupera lo anterior
+      for (const n of fs.readdirSync(root)) {
+        const m = /^\.(new|old)-(.+)$/.exec(n);
+        if (!m) continue;
+        const target = path.join(root, m[2]);
+        if (m[1] === "old" && !fs.existsSync(target)) fs.renameSync(path.join(root, n), target);
+        else fs.rmSync(path.join(root, n), { recursive: true, force: true });
+      }
       if (fs.existsSync(old)) {
         if (readMeta(latest)) fs.rmSync(old, { recursive: true, force: true });
         else { fs.rmSync(latest, { recursive: true, force: true }); fs.renameSync(old, latest); }
       }
       if (!fs.existsSync(path.join(root, "mods"))) continue;
       const versions = new Set(Object.values(legacy).map((v) => folderName(v.version || "")));
-      const entries = fs.readdirSync(root).filter((n) => n !== "latest" && !(versions.has(n) && readMeta(path.join(root, n))));
+      const entries = fs.readdirSync(root).filter((n) => n !== "latest" && n !== "persistent_data" && !(versions.has(n) && readMeta(path.join(root, n))));
       fs.mkdirSync(latest, { recursive: true });
       entries.sort((a, b) => (a === "mods") - (b === "mods"));   // "mods" al final: si se corta, se reintenta
       for (const n of entries) fs.renameSync(path.join(root, n), path.join(latest, n));

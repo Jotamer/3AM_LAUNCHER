@@ -36,16 +36,17 @@ L.onRepairStatus((s) => { if ($("#rp-bar")) progress({ bar: "#rp-bar", fill: "#r
 async function openInstalls(i) {
   const rows = installsOf(i).map((x) => `<div class="vrow"><span><b>${esc(x.version)}</b><small>Carpeta ${esc(x.folder)} · <em data-size="${esc(x.folder)}">calculando…</em></small></span>
     <button class="ghost" data-k="open" data-f="${esc(x.folder)}">Abrir</button><button class="ghost del" data-k="del" data-f="${esc(x.folder)}">Eliminar</button></div>`).join("");
-  const d = openDialog(`<h3>Versiones instaladas</h3><p class="muted">${esc(i.name)}</p>${rows || '<p>No hay versiones instaladas.</p>'}<div class="btns"><button class="play" data-k="close">Cerrar</button></div>`);
+  const d = openDialog(`<h3>Versiones instaladas</h3><p class="muted">${esc(i.name)}</p>${rows || '<p>No hay versiones instaladas.</p>'}<div class="btns"><button class="play neutral" data-k="data">Mis datos</button><button class="play" data-k="close">Cerrar</button></div>`);
   d.classList.add("wide");
   d.onclick = async (e) => {
     e.stopPropagation();
     const b = e.target.closest("button[data-k]"); if (!b) return;
     const k = b.dataset.k, folder = b.dataset.f;
     if (k === "close") return closeDialog("cancel");
+    if (k === "data") { const r = await L.openFolder({ code: i.code, folder: "persistent_data" }); return r.ok ? null : toast("Aún no hay datos guardados: juega una vez."); }
     if (k === "open") { const r = await L.openFolder({ code: i.code, folder }); return r.ok ? null : toast(r.error); }
     const x = installsOf(i).find((y) => y.folder === folder);
-    const a = await ask({ title: "Eliminar version", text: `¿Eliminar la versión ${x.version} de tu equipo?`, detail: "Se borran sus mods, mundos, capturas y ajustes. No se puede deshacer.",
+    const a = await ask({ title: "Eliminar version", text: `¿Eliminar la versión ${x.version} de tu equipo?`, detail: "Se borran sus mods, capturas y configuración. Tus mundos y opciones se guardan en persistent_data.",
       buttons: [{ key: "del", label: "ELIMINAR", cls: "danger" }, { key: "cancel", label: "CANCELAR", cls: "neutral" }], focus: "cancel" });
     if (a !== "del") return;
     const r = await L.deleteInstall({ code: i.code, folder });
@@ -75,6 +76,32 @@ async function copyMessageLog(id) {
   try { await navigator.clipboard.writeText(r.log); toast("Registro copiado."); } catch { toast("No se pudo copiar."); }
 }
 
+// ---- Datos del jugador al cerrar el juego
+async function afterSession(data) {
+  if (data.error) return toast("No se pudieron guardar tus mundos y opciones: " + data.error);
+  if (data.skipped?.length) toast(`"${data.skipped.join(", ")}" no se copió a persistent_data: hay una copia de una versión más nueva.`);
+  if (!data.optionsChanged) return;
+  const a = await ask({ title: "Tus opciones cambiaron", text: "¿Quieres que sean tus opciones permanentes en este modpack?", detail: "Se usarán en sus otras versiones y en las que descargues.",
+    buttons: [{ key: "no", label: "NO", cls: "neutral" }, { key: "yes", label: "SI, GUARDARLAS" }], focus: "yes" });
+  if (a !== "yes") return;
+  const r = await L.keepOptions({ code: data.code, versionId: data.versionId });
+  toast(r.ok ? "Opciones guardadas." : r.error);
+}
+
+// ---- Instancias que se borraron del servidor: se apartan, no se eliminan
+let trashOpen = false;
+async function noticeTrash(list) {
+  if (!list?.length || trashOpen || !$("#overlay").hidden) return;
+  trashOpen = true;
+  const a = await ask({ title: "Instancias retiradas", text: `Se quitaron del servidor: ${list.map((t) => t.name).join(", ")}.`, detail: "Tus archivos y mundos están a salvo en la carpeta _eliminadas.",
+    buttons: [{ key: "delete", label: "ELIMINAR", cls: "danger" }, { key: "open", label: "ABRIR CARPETA", cls: "neutral" }, { key: "keep", label: "CONSERVAR" }], focus: "keep" });
+  if (a === "open" || a === "keep" || a === "delete") {
+    if (a === "open") await L.trashResolve({ action: "open" });
+    await L.trashResolve({ action: a === "delete" ? "delete" : "keep" });
+  }
+  trashOpen = false;
+}
+
 // ---- Novedades y actualización del launcher
 async function showNews() {
   const text = await L.news();
@@ -86,18 +113,27 @@ async function showNews() {
   await L.newsSeen();
 }
 
+// Archivos soltados fuera de las zonas de subida: se ignoran
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
+
 let updateShown = false;
+async function offerUpdate(version) {
+  // Espera a que no haya otro diálogo, para no pisarlo
+  if (!$("#overlay").hidden) return setTimeout(() => offerUpdate(version), 1500);
+  const a = await ask({ title: "Actualizacion disponible", text: `Hay una nueva versión del launcher (${version}).`, detail: "Se descarga, se instala y el launcher se vuelve a abrir solo.",
+    buttons: [{ key: "later", label: "MAS TARDE", cls: "neutral" }, { key: "go", label: "ACTUALIZAR" }], focus: "go" });
+  // Si otro diálogo lo reemplazó (por ejemplo, las novedades al entrar), se vuelve a ofrecer después
+  if (a !== "go") return a !== "later" && !$("#overlay").hidden ? offerUpdate(version) : null;
+  openDialog(`<h3>Actualizando el launcher</h3><div class="bar indet" id="up-bar"><i id="up-fill"></i></div><p id="up-msg" class="smsg">Descargando…</p>`);
+  dlgLocked = true;
+  const r = await L.downloadUpdate();
+  if (!r.ok) { dlgLocked = false; closeDialog("cancel"); toast(r.error); }
+}
 L.onUpdate((u) => {
-  if (u.state === "available" && !updateShown) {
-    updateShown = true;
-    ask({ title: "Actualizacion disponible", text: `Hay una nueva versión del launcher (${u.version}).`, detail: "Se descarga, se instala y el launcher se vuelve a abrir solo.",
-      buttons: [{ key: "later", label: "MAS TARDE", cls: "neutral" }, { key: "go", label: "ACTUALIZAR" }], focus: "go" }).then(async (a) => {
-      if (a !== "go") return;
-      openDialog(`<h3>Actualizando el launcher</h3><div class="bar indet" id="up-bar"><i id="up-fill"></i></div><p id="up-msg" class="smsg">Descargando…</p>`);
-      dlgLocked = true;
-      const r = await L.downloadUpdate();
-      if (!r.ok) { dlgLocked = false; closeDialog("cancel"); toast(r.error); }
-    });
-  } else if (u.state === "downloading" && $("#up-bar")) progress({ bar: "#up-bar", fill: "#up-fill", txt: "#up-msg" }, { msg: "Descargando actualización", pct: u.pct });
+  if (u.state === "available" && !updateShown) { updateShown = true; offerUpdate(u.version); }
+  else if (u.state === "downloading" && $("#up-bar")) progress({ bar: "#up-bar", fill: "#up-fill", txt: "#up-msg" }, { msg: "Descargando actualización", pct: u.pct });
   else if (u.state === "error" && $("#up-bar")) { dlgLocked = false; closeDialog("cancel"); toast("No se pudo actualizar: " + u.error); }
 });
+// Se busca al abrir, también en la pantalla de acceso: si algo rompe el inicio de sesión, la corrección igual llega
+L.checkUpdate();

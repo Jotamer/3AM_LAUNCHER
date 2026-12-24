@@ -8,6 +8,7 @@ const { pipeline } = require("stream/promises");
 const { Client } = require("minecraft-launcher-core");
 const { dataDir, instancesDir } = require("./store");
 const installs = require("./installs");
+const persist = require("./persist");
 
 
 
@@ -52,7 +53,11 @@ async function download(url, dest, onPct, expectedSha) {
         console.log(`[Descarga] Iniciando con curl... (Tamaño esperado: ${(totalSize / 1024 / 1024).toFixed(2)} MB)`);
         
         await new Promise((resolve, reject) => {
-          const p = spawn(curlPath, ["-L", "-s", "-S", "-o", dest, url], { windowsHide: true });
+          const p = spawn(curlPath, [
+            "-L", "-sS", "--fail", "--retry", "3", "--connect-timeout", "20",
+            "--speed-limit", "1024", "--speed-time", "60",   // corta una conexión colgada
+            "-o", dest, url,
+          ], { windowsHide: true });
           let errLog = "";
           p.stderr.on("data", (d) => (errLog += d.toString()));
           
@@ -262,7 +267,7 @@ function listJars(dir) {
 }
 
 // Comprueba que haya espacio antes de descargar (zip + extracción + instalación)
-function checkSpace(size, target) {
+function checkSpace(size, target, extra = 0) {
   if (!size || !fs.statfsSync) return;
   const { tmp } = dirs();
   ensure(tmp); ensure(target);
@@ -270,7 +275,7 @@ function checkSpace(size, target) {
   const same = fs.statSync(tmp).dev === fs.statSync(target).dev;
   const needs = same ? [[tmp, size * 4]] : [[tmp, size * 2.5], [target, size * 1.5]];
   for (const [d, bytes] of needs) {
-    const need = bytes + 200 * 1048576;
+    const need = bytes + extra + 200 * 1048576;
     if (free(d) < need) throw new Error(`No hay espacio suficiente en el disco ${path.parse(d).root}: se necesitan ${(need / 1073741824).toFixed(1)} GB libres y quedan ${(free(d) / 1073741824).toFixed(1)} GB.`);
   }
 }
@@ -281,11 +286,16 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
   const { tmp } = dirs();
   const dir = installs.dirOf(code, folder);
   ensure(tmp);
-  checkSpace(info.size, installs.codeDir(code));
+  // La versión nueva se arma aparte y se cambia al final con dos renombres
+  const work = path.join(installs.codeDir(code), `.new-${folder}`);
+  const inPlace = fs.existsSync(dir) && !previous;
+  let extra = 0;
+  for (const d of [persist.dataDir(code), inPlace ? dir : null]) if (d && fs.existsSync(d)) extra += await installs.sizeOf(d);
+  checkSpace(info.size, installs.codeDir(code), extra);
   const zip = path.join(tmp, `inst-${code}.zip`);
   const staging = path.join(tmp, `inst-${code}-extract`);
 
-  await download(info.url, zip, (p) => status("Descargando modpack", p), null);
+  await download(info.url, zip, (p) => status("Descargando modpack", p), info.sha256);
 
   status("Instalando archivos", null);
   fs.rmSync(staging, { recursive: true, force: true });
@@ -302,21 +312,25 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
 
     if (listJars(path.join(root, "mods")).length === 0) throw new Error('La carpeta "mods" del modpack no contiene ningún .jar.');
 
-    // Recién ahora (descarga y extracción completas) se toca la versión instalada
-    const undo = setAside(code, dir, folder, previous);
-    try {
-      ensure(dir);
-      fs.rmSync(path.join(dir, "mods"), { recursive: true, force: true });
-      fs.cpSync(root, dir, { recursive: true, force: true });
+    // Recién ahora (descarga y extracción completas) se toca lo instalado
+    status("Guardando tus mundos y opciones", null);
+    await persist.harvest(code);
+    status("Instalando archivos", null);
+    await fs.promises.rm(work, { recursive: true, force: true });
+    if (inPlace) {
+      const mods = path.join(dir, "mods");
+      await fs.promises.cp(dir, work, { recursive: true, preserveTimestamps: true, filter: (src) => src !== mods });
+    } else ensure(work);
+    await fs.promises.cp(root, work, { recursive: true, force: true });
 
-      const rootManifest = path.join(staging, "manifest.json");
-      if (root !== staging && fs.existsSync(rootManifest) && !fs.existsSync(path.join(dir, "manifest.json"))) {
-        fs.copyFileSync(rootManifest, path.join(dir, "manifest.json"));
-      }
+    const rootManifest = path.join(staging, "manifest.json");
+    if (root !== staging && fs.existsSync(rootManifest) && !fs.existsSync(path.join(work, "manifest.json"))) {
+      fs.copyFileSync(rootManifest, path.join(work, "manifest.json"));
+    }
+    if (!inPlace) await persist.apply(code, work);
+    installs.writeMeta(work, { ...meta, mods: await installs.modManifest(work) });
 
-      installs.writeMeta(dir, { ...meta, mods: await installs.modManifest(dir) });
-    } catch (e) { undo.restore(); throw e; }
-    undo.commit();
+    await swap(code, dir, folder, previous, work);
     console.log(`[Instalación] Raíz del modpack: ${root} | destino: ${dir}`);
   } catch (err) {
     const kept = path.join(tmp, `inst-${code}.failed.zip`);
@@ -325,34 +339,48 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
   } finally {
     fs.rmSync(zip, { force: true });
     fs.rmSync(staging, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
-function setAside(code, dir, folder, previous) {
-  const none = { restore() {}, commit() {} };
-  if (folder !== "latest" || !previous || !fs.existsSync(dir)) return none;
-  let target = path.join(installs.codeDir(code), ".old");
-  if (previous === "keep") {
-    const name = installs.folderName(installs.readMeta(dir)?.version || "anterior");
-    target = installs.dirOf(code, name);
-    for (let n = 2; fs.existsSync(target); n++) target = installs.dirOf(code, `${name}-${n}`);
-  } else fs.rmSync(target, { recursive: true, force: true });
-  try { fs.renameSync(dir, target); }
-  catch { throw new Error("No se pudo mover la versión anterior. Cierra las ventanas o programas que estén usando su carpeta e inténtalo de nuevo."); }
-  return {
-    restore() { fs.rmSync(dir, { recursive: true, force: true }); fs.renameSync(target, dir); },
-    commit() { if (previous === "delete") fs.rmSync(target, { recursive: true, force: true }); },
-  };
+// Pone la carpeta nueva en su sitio. La anterior se conserva hasta que el cambio termina.
+async function swap(code, dir, folder, previous, work) {
+  let aside = null;
+  if (fs.existsSync(dir)) {
+    aside = path.join(installs.codeDir(code), `.old-${folder}`);
+    if (previous === "keep") {
+      const name = installs.folderName(installs.readMeta(dir)?.version || "anterior");
+      aside = installs.dirOf(code, name);
+      for (let n = 2; fs.existsSync(aside); n++) aside = installs.dirOf(code, `${name}-${n}`);
+    } else fs.rmSync(aside, { recursive: true, force: true });
+    try { fs.renameSync(dir, aside); }
+    catch { throw new Error("No se pudo mover la versión anterior. Cierra las ventanas o programas que estén usando su carpeta e inténtalo de nuevo."); }
+  }
+  try { fs.renameSync(work, dir); }
+  catch (e) { if (aside) fs.renameSync(aside, dir); throw e; }
+  if (aside && previous !== "keep") await fs.promises.rm(aside, { recursive: true, force: true }).catch(() => {});
 }
 
 function removeInstance(code) {
   const n = Number(code);
   if (!Number.isInteger(n) || n < 1) return;
   const { instances, tmp } = dirs();
-  fs.rmSync(path.join(instances, String(n)), { recursive: true, force: true });
+  const dir = path.join(instances, String(n));
+  let trashed = null;
+  if (fs.existsSync(dir)) {
+    const played = installs.list(n).length || persist.listWorlds(persist.dataDir(n)).length;
+    if (played) {
+      const name = installs.list(n).map((x) => installs.readMeta(installs.dirOf(n, x.folder))?.name).find(Boolean) || `Instancia ${n}`;
+      const folder = `${n}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
+      ensure(path.join(instances, "_eliminadas"));
+      fs.renameSync(dir, path.join(instances, "_eliminadas", folder));
+      trashed = { folder, name };
+    } else fs.rmSync(dir, { recursive: true, force: true });
+  }
   fs.rmSync(path.join(tmp, `inst-${n}.failed.zip`), { force: true });
   fs.rmSync(path.join(tmp, `inst-${n}.zip`), { force: true });
   fs.rmSync(path.join(tmp, `inst-${n}-extract`), { recursive: true, force: true });
+  return trashed;
 }
 
 function readBanner(dir) {
@@ -397,7 +425,14 @@ function neoForgeJvmArgs(versionId, shared) {
     .filter((a) => !a.includes("${") && a !== "-cp");
 }
 
-function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, user, memory, extraJvmArgs = [], onClose, onLog }) {
+// ZGC solo existe de forma generacional desde Java 21 (y es el único modo desde Java 24).
+// Si el jugador elige su propio recolector en los argumentos, no se añade ninguno.
+function gcArgsFor(javaMajor, extraJvmArgs = []) {
+  if (javaMajor < 21 || extraJvmArgs.some((a) => /^-XX:\+Use\w+GC$/.test(a))) return [];
+  return ["-XX:+UseZGC", ...(javaMajor < 24 ? ["-XX:+ZGenerational"] : [])];
+}
+
+function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, javaMajor, user, memory, extraJvmArgs = [], onClose, onLog }) {
   const { shared } = dirs();
   const launcher = new Client();
 
@@ -417,8 +452,7 @@ function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, user, 
   const jvmArgs = loader === "fabric" ? [] : neoForgeJvmArgs(custom, shared);
 
   const performanceArgs = [
-    "-XX:+UseZGC",
-    "-XX:+ZGenerational",
+    ...gcArgsFor(javaMajor, extraJvmArgs),
     "-XX:+AlwaysPreTouch",
     "-XX:+DisableExplicitGC",
     "-XX:+PerfDisableSharedMem",
@@ -512,4 +546,4 @@ async function ensureLoader({ loader, mc, loaderVersion, javaw, status }) {
 
 
 // EXPORTACION DE MODULO
-module.exports = { ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava, dirs };
+module.exports = { ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava, dirs, gcArgsFor };

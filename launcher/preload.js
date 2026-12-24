@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld("L", {
   newsSeen: inv("news:seen"),
   onRepairStatus: on("repair-status"),
   onUpdate: on("update"),
+  keepOptions: inv("persist:options"),
+  trashResolve: inv("trash:resolve"),
   appVersion: () => ipcRenderer.invoke("app:version"),
   modify: inv("admin:modify"),
   deleteVersion: inv("admin:deleteVersion"),

@@ -45,14 +45,13 @@ Deno.serve(async (req) => {
     if (!LOADER_VERSION.test(loaderVersion)) return json({ error: "Versión del loader inválida" }, 400);
   }
 
-  if (!inst) {
-    const { error } = await db.from("instances").insert({ code, name, mc_version: mcVersion, loader, loader_version: loaderVersion });
-    if (error) return json({ error: error.message }, 500);
-  }
   // Cada versión del modpack guarda su propia versión del loader
   if (loaderVersion && !LOADER_VERSION.test(loaderVersion)) return json({ error: "Versión del loader inválida" }, 400);
 
-  const { error } = await db.from("instance_versions").insert({
+  // La instancia (si es nueva) y su versión se crean en una sola transacción: o las dos, o ninguna
+  const { error } = await db.rpc("publish_version", {
+    p_instance: inst ? {} : { code, name, mc_version: mcVersion, loader, loader_version: loaderVersion },
+    p_version: {
     loader_version: loaderVersion || inst?.loader_version || null,
     instance_code: code,
     version,
@@ -62,6 +61,7 @@ Deno.serve(async (req) => {
     sha256: b.sha256,
     size: b.size,
     created_by: u.id,
+    },
   });
   if (error) return json({ error: error.message }, 500);
 

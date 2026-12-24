@@ -168,7 +168,11 @@ cambiosModpack.md   <- opcional: registro de cambios (Markdown) que se lee desde
 manifest.json   <- opcional: {"minecraft":"1.21.1","neoforge":"21.1.251"}
 modpack-banner.png   <- opcional: imagen que se ve en el launcher (proporción 2:1)
 ```
-Sin manifest se usan los valores de `config.json`. Al actualizar se reemplaza `mods/` completo y se conservan `saves/` y `options.txt`.
+Sin manifest se usan los valores de `config.json`. Al actualizar se reemplaza `mods/` completo.
+
+Los mundos y `options.txt` de cada instancia se guardan además en `instances/<id>/persistent_data` al cerrar el juego, y se copian a cada
+versión que se descarga. Un mundo jugado en una versión antigua no pisa la copia de una versión más nueva. Si una instancia desaparece del
+servidor, su carpeta se mueve a `instances/_eliminadas` en vez de borrarse.
 
 ## Cómo probar, por etapas
 1. Login: entra con tu cuenta de moderador. Deben aparecer "Subir instancia" y "Cuentas".

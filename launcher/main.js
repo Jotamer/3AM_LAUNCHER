@@ -9,6 +9,7 @@ const gh = require("./src/github");
 const loaders = require("./src/loaders");
 const presence = require("./src/presence");
 const installs = require("./src/installs");
+const persist = require("./src/persist");
 const repair = require("./src/repair");
 const updater = require("./src/updater");
 const THEMES = require("./renderer/themes");
@@ -393,16 +394,37 @@ ipcMain.handle("app:openUrl", async (_e, url) => {
 // Solo actúa si el servidor envió la lista completa de códigos ("existing"), y nunca sobre la instancia en ejecución.
 function cleanupDeleted(existing) {
   const settings = store.readJson("settings.json", {});
-  const local = installs.codes().filter((c) => installs.list(c).length);
+  const local = installs.codes().filter((c) => installs.list(c).length || fs.existsSync(persist.dataDir(c)));
   let changed = false;
   for (const code of new Set([...local, ...Object.keys(settings)])) {
     if (existing.includes(Number(code))) continue;
     if (playing && String(playingCode) === String(code)) continue;
-    game.removeInstance(code);
+    try { noteTrash(game.removeInstance(code)); }
+    catch (e) { console.warn(`[Papelera] No se pudo mover la instancia ${code}:`, e.message); continue; }
     if (code in settings) { delete settings[code]; changed = true; }
   }
   if (changed) store.writeJson("settings.json", settings);
 }
+
+// Instancias apartadas que el jugador todavía no ha revisado
+function noteTrash(item) {
+  if (!item) return;
+  const s = store.readJson("launcher.json", {});
+  s.trash = [...(s.trash || []), item];
+  store.writeJson("launcher.json", s);
+}
+const trashDir = () => path.join(store.instancesDir(), "_eliminadas");
+
+ipcMain.handle("trash:resolve", async (_e, { action }) => {
+  const s = store.readJson("launcher.json", {});
+  if (action === "open") { fs.mkdirSync(trashDir(), { recursive: true }); shell.openPath(trashDir()); return { ok: true }; }
+  if (action === "delete") {
+    for (const t of s.trash || []) await fs.promises.rm(path.join(trashDir(), path.basename(t.folder)), { recursive: true, force: true }).catch(() => {});
+  }
+  delete s.trash;
+  store.writeJson("launcher.json", s);
+  return { ok: true };
+});
 
 // Carpeta de la versión pedida (o la de "latest" si esa no está instalada)
 function installedDir(code, versionId) {
@@ -427,7 +449,7 @@ ipcMain.handle("catalog", async () => {
   try {
     const c = await api.call("catalog");
     if (Array.isArray(c.existing) && !installing) cleanupDeleted(c.existing);
-    return { ok: true, instances: c.instances, featured: c.featured || null, installed: installedMap(), playing: playing ? playingCode : null };
+    return { ok: true, trashed: store.readJson("launcher.json", {}).trash || [], instances: c.instances, featured: c.featured || null, installed: installedMap(), playing: playing ? playingCode : null };
   } catch (e) { return fail(e); }
 });
 
@@ -437,11 +459,16 @@ ipcMain.handle("installs:sizes", async (_e, { code }) => {
   return { ok: true, sizes: out };
 });
 
-ipcMain.handle("installs:delete", (_e, { code, folder }) => {
+ipcMain.handle("installs:delete", async (_e, { code, folder }) => {
   if (playing && String(playingCode) === String(code)) return { ok: false, error: "Cierra Minecraft antes de eliminar una versión." };
   if (installing) return { ok: false, error: "Espera a que termine la instalación." };
-  try { fs.rmSync(installs.dirOf(code, folder), { recursive: true, force: true }); return { ok: true }; }
-  catch (e) { return { ok: false, error: "No se pudo eliminar la carpeta: " + e.message }; }
+  installing = true;
+  try {
+    await persist.harvest(code);   // los mundos y opciones se guardan antes de borrar
+    await fs.promises.rm(installs.dirOf(code, folder), { recursive: true, force: true });
+    return { ok: true };
+  } catch (e) { return { ok: false, error: "No se pudo eliminar la carpeta: " + e.message }; }
+  finally { installing = false; }
 });
 
 // ---- Carpeta donde se instalan las instancias (la elige el jugador)
@@ -476,11 +503,14 @@ ipcMain.handle("instances:set", async (_e, { target, move }) => {
     fs.mkdirSync(dest, { recursive: true });
     const probe = path.join(dest, ".3am-prueba"); fs.writeFileSync(probe, "ok"); fs.rmSync(probe, { force: true });
 
+    installing = true;   // mientras se mueve no se puede jugar, instalar ni eliminar
     // 1) copiar (si algo falla se borran las copias y no se toca nada de lo original)
     const copied = [], skipped = [];
     if (move) {
       try {
-        for (const code of numericDirs(cur)) {
+        const trash = path.join(cur, "_eliminadas");
+        const trashed = fs.existsSync(trash) ? fs.readdirSync(trash).map((n) => path.join("_eliminadas", n)) : [];
+        for (const code of [...numericDirs(cur), ...trashed]) {
           const to = path.join(dest, code);
           if (fs.existsSync(to)) { skipped.push(code); continue; }
           copied.push(code);
@@ -495,8 +525,9 @@ ipcMain.handle("instances:set", async (_e, { target, move }) => {
     store.setInstancesDir(sameDir(dest, def) ? null : dest);
     migrateInstalls();
     for (const code of copied) await fs.promises.rm(path.join(cur, code), { recursive: true, force: true }).catch(() => {});
-    return { ok: true, dir: dest, moved: copied.length, skipped };
+    return { ok: true, dir: dest, moved: copied.filter((c) => !c.startsWith("_")).length, skipped };
   } catch (e) { return fail(e); }
+  finally { installing = false; }
 });
 
 // Abre en el explorador la carpeta donde están instaladas ahora todas las instancias
@@ -525,9 +556,10 @@ ipcMain.handle("instance:banner", (_e, { code, versionId }) => {
 // Prioridad: loader elegido al crear la instancia > manifest.json del zip > config.json
 async function prepareRuntime(dir, meta, st) {
   const { loader, mc, lv } = await resolveRuntime(dir, meta);
-  const javaw = await game.ensureJavaFor(await game.javaMajorFor(mc), st);
+  const javaMajor = await game.javaMajorFor(mc);
+  const javaw = await game.ensureJavaFor(javaMajor, st);
   const versionIdLoader = await game.ensureLoader({ loader, mc, loaderVersion: lv, javaw, status: st });
-  return { loader, mc, lv, javaw, versionIdLoader };
+  return { loader, mc, lv, javaw, javaMajor, versionIdLoader };
 }
 
 async function resolveRuntime(dir, meta) {
@@ -559,7 +591,7 @@ ipcMain.handle("instance:install", async (_e, { code, name, versionId, version, 
     const startedAt = Date.now();
     await game.installInstance(code, info, st, {
       folder, previous: replacing ? previous : null,
-      meta: { versionId, version, revision: revision || 0, loaderVersion: meta?.loader_version || null },
+      meta: { name, versionId, version, revision: revision || 0, loaderVersion: meta?.loader_version || null },
     });
     const dir = installs.dirOf(code, folder);
     dropStaleChangelog(dir, startedAt);
@@ -591,18 +623,23 @@ ipcMain.handle("play", async (_e, { code, versionId, name, meta }) => {
     const extra = parseJvmArgs(s.jvmArgs);
     if (extra.error) throw new Error("Argumentos de la JVM inválidos. Revisa los ajustes de la instancia o los globales (Opciones). " + extra.error);
 
+    const session = persist.startSession(dir);
     st("Iniciando Minecraft", null);
     const proc = await game.launch({
-      gameDir: dir, mc: rt.mc, nf: rt.lv, loader: rt.loader, versionId: rt.versionIdLoader, javaw: rt.javaw, user: me.name,
+      gameDir: dir, mc: rt.mc, nf: rt.lv, loader: rt.loader, versionId: rt.versionIdLoader, javaw: rt.javaw, javaMajor: rt.javaMajor, user: me.name,
       memory: `${s.ramMb}M`, minMemory: `${Math.min(2048, s.ramMb)}M`, extraJvmArgs: extra.args,
       onLog: (k, text) => {
         if (/Failed to start due to/.test(text)) failedStart = true;
         if (BROKEN.test(text)) broken = true;
         glogAdd(k, text);
       },
-      onClose: (c) => {
+      onClose: async (c) => {
+        // "playing" sigue activo mientras se guardan los datos: no se puede instalar ni volver a jugar
+        let result = null;
+        try { st("Guardando tus mundos y opciones", null); result = await persist.endSession(code, dir, found.versionId, session); }
+        catch (e) { console.warn("[Datos] No se pudieron guardar:", e.message); result = { error: e.message }; }
         glogEnd(); playing = false; playingCode = null; presence.menu();
-        send("status", { msg: "", pct: null, done: true, repair: c !== 0 && broken ? { code, versionId: found.versionId } : null });
+        send("status", { msg: "", pct: null, done: true, repair: c !== 0 && broken ? { code, versionId: found.versionId } : null, data: { code, versionId: found.versionId, ...result } });
       },
     });
     if (proc) presence.playing({ name: name || `instancia ${code}`, mc: rt.mc, loader: rt.loader });
@@ -612,6 +649,12 @@ ipcMain.handle("play", async (_e, { code, versionId, name, meta }) => {
     playing = false; playingCode = null;
     return { ...fail(e), repairable: failedStart || e instanceof SyntaxError || BROKEN.test(e.message) };
   }
+});
+
+ipcMain.handle("persist:options", (_e, { code, versionId }) => {
+  if (playing || installing) return { ok: false, error: "Espera a que termine la operación en curso." };
+  try { persist.keepOptions(code, installedDir(code, versionId)); return { ok: true }; }
+  catch (e) { return { ok: false, error: "No se pudieron guardar las opciones: " + e.message }; }
 });
 
 ipcMain.handle("repair:run", async (_e, { code, versionId, meta }) => {
@@ -693,17 +736,23 @@ ipcMain.handle("admin:publish", async (_e, { name, code, version, file, changelo
 
     const tag = `inst-${code}-${version.replace(/\s+/g, "-")}`;
     const rel = await gh.createRelease(token, tag, `${chk.name || name} ${version}`, version.startsWith("testing"));
-    let changelogAssetId = null;
-    if (changelogFile) {   // primero el archivo pequeño: si falla, se limpia el release y no queda nada a medias
-      st("Subiendo el registro de cambios", null);
-      try { changelogAssetId = (await gh.uploadAsset(token, rel.id, changelogFile, () => {}, "cambiosModpack.md", MD_TYPE)).id; }
-      catch (e) { await gh.deleteRelease(token, tag).catch(() => {}); throw new Error(`No se pudo subir el registro de cambios: ${e.message}`); }
-    }
-    const asset = await gh.uploadAsset(token, rel.id, file, (p) => st("Subiendo a GitHub", p));
+    try {
+      let changelogAssetId = null;
+      if (changelogFile) {
+        st("Subiendo el registro de cambios", null);
+        changelogAssetId = (await gh.uploadAsset(token, rel.id, changelogFile, () => {}, "cambiosModpack.md", MD_TYPE)).id;
+      }
+      const asset = await gh.uploadAsset(token, rel.id, file, (p) => st("Subiendo a GitHub", p));
 
-    st("Registrando versión", null);
-    const res = await api.call("publish", { method: "POST", body: { name, code, version, assetId: asset.id, changelogAssetId, sha256, size, loader, mcVersion, loaderVersion } });
-    return { ok: true, ...res };
+      st("Registrando versión", null);
+      const res = await api.call("publish", { method: "POST", body: { name, code, version, assetId: asset.id, changelogAssetId, sha256, size, loader, mcVersion, loaderVersion } });
+      return { ok: true, ...res };
+    } catch (e) {
+      // El release se borra solo si el servidor confirma que la versión NO quedó registrada
+      const after = await api.call("publish", { method: "POST", body: { name, code, version, check: true } }).catch(() => null);
+      if (after && !after.versionExists) await gh.deleteRelease(token, tag).catch(() => {});
+      throw e;
+    }
   } catch (e) { return fail(e); }
 });
 
@@ -778,7 +827,7 @@ ipcMain.handle("admin:deleteInstance", async (_e, { code }) => {
     }
     // Rastro local de este equipo (los demás equipos se limpian solos al actualizar el catálogo)
     const settings = store.readJson("settings.json", {}); delete settings[code]; store.writeJson("settings.json", settings);
-    game.removeInstance(code);
+    noteTrash(game.removeInstance(code));
     return { ok: true, name: res.name, warning: failed.length ? `No se pudo limpiar GitHub para: ${failed.join(", ")}.` : null };
   } catch (e) { return fail(e); }
 });
@@ -793,11 +842,26 @@ function createWindow() {
     titleBarStyle: "hidden", titleBarOverlay: { color: "#000000", symbolColor: "#ffffff", height: 32 },
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
+  // La ventana nunca cambia de página ni abre otras (por ejemplo, al soltar un archivo encima)
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
 }
 
 app.setAppUserModelId("com.3amstudios.launcher");
+
+// Un solo launcher a la vez: al abrirlo de nuevo se muestra la ventana que ya está abierta
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+else app.on("second-instance", () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 app.whenReady().then(() => {
+  if (!primary) return;
   // Equipo sin uso previo del launcher: no se muestran "novedades" (se comprueba antes de iniciar sesión)
   freshInstall = !readAcc().list.length && !store.loadSecret("session") && !installs.codes().length;
   migrateInstalls(); createWindow(); updater.start(send); presence.start(cfg.discordClientId); });

@@ -231,7 +231,7 @@ async function enter(user, progress) {
   if (progress) progress.set(0.95);
   clearInterval(poll); poll = setInterval(refresh, 60000);
   clearInterval(presTimer); pingPresence(); presTimer = setInterval(pingPresence, 45000);
-  showNews().then(() => L.checkUpdate());   
+  showNews();   
 }
 
 // CATALOGO DE INSTANCIAS Y DETALLES
@@ -269,6 +269,7 @@ async function refresh() {
   const c = await L.catalog();
   if (!c.ok) return c.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : toast("No se pudo actualizar la lista: " + c.error);
   instances = c.instances; installed = c.installed; playingCode = c.playing; featuredCode = c.featured ? c.featured.code : null;
+  noticeTrash(c.trashed);
   notifyChanges(); renderList(); checkInbox();
   if (!$("#view-home").hidden) renderHome();
   if (!$("#view-edit").hidden && edit && !instances.some((x) => x.code === edit.code)) { sel = null; edit = null; showView("instances"); renderList(); }
@@ -362,7 +363,7 @@ function renderDetail() {
         <button id="btn-folder" class="play neutral full"${!target ? ' aria-disabled="true" data-tip="Instala la versión para poder abrir su carpeta"' : ' data-tip="Abrir la carpeta de la instancia (mods, logs, crash reports...)"'}><i data-icon="folder"></i><span>VER CARPETA</span></button>
       </div>
       <div class="det-col">
-        <button id="btn-play" class="play full"${dis}${!busy && playOff ? ' aria-disabled="true" data-tip="${offTip}"' : ""}>JUGAR INSTANCIA</button>
+        <button id="btn-play" class="play full"${dis}${!busy && playOff ? ` aria-disabled="true" data-tip="${esc(offTip)}"` : ""}>JUGAR INSTANCIA</button>
         <button id="btn-cfg" class="play neutral full"${dis} data-tip="Ajustes: memoria RAM y argumentos de la JVM de esta instancia"><i data-icon="gear"></i><span>AJUSTES</span></button>
         <button id="btn-mclog" class="play neutral full${live ? " live" : ""}" data-tip="${live ? "Consola de Minecraft (en ejecución)" : "Consola de Minecraft (log del juego)"}"><i data-icon="terminal"></i><span>CONSOLA</span></button>
       </div>
@@ -427,8 +428,8 @@ async function doInstall(i, v) {
     const a = await ask({
       title: "Actualizar", text: `Tienes la versión ${old.version} instalada. ¿Qué hacemos con ella?`, stack: true, focus: "keep",
       buttons: [
-        { key: "keep", label: "CONSERVAR Y ACTUALIZAR", desc: `La ${old.version} queda guardada con sus mundos y podrás volver a jugarla desde el selector de versión. La ${v.version} empieza limpia.` },
-        { key: "delete", label: "ELIMINAR Y ACTUALIZAR", cls: "danger", desc: `Borra de tu equipo la ${old.version}, incluidos sus mundos, capturas y ajustes del juego.` },
+        { key: "keep", label: "CONSERVAR Y ACTUALIZAR", desc: `La ${old.version} queda guardada y podrás volver a jugarla desde el selector de versión. La ${v.version} recibe una copia de tus mundos y opciones.` },
+        { key: "delete", label: "ELIMINAR Y ACTUALIZAR", cls: "danger", desc: `Borra de tu equipo la ${old.version} con sus capturas y configuración de mods. Tus mundos y opciones pasan a la ${v.version}.` },
         { key: "cancel", label: "CANCELAR", cls: "neutral" },
       ],
     });
@@ -453,6 +454,7 @@ L.onStatus((s) => {
     busy = false; playingCode = null; renderDetail(); refresh();
     const i = s.repair && instances.find((x) => x.code === s.repair.code);
     if (i) offerRepair(i, s.repair.versionId);
+    else if (s.data) afterSession(s.data);
     return;
   }
   progress(P_PLAY, s);
@@ -871,7 +873,9 @@ async function confirmDir(cur, target) {
     move = a === "move";
   }
   openDialog(`<h3>Carpeta de instancias</h3><p>${move ? "Moviendo las instancias, no cierres el launcher…" : "Guardando…"}</p><div class="bar indet"><i></i></div>`);
+  dlgLocked = true;
   const w = await L.setInstancesDir({ target, move });
+  dlgLocked = false;
   closeDialog("done");
   if (!w.ok) { say("#gs-dir-msg", w.error, true); return toast(w.error); }
   await refresh(); renderInstalls();
