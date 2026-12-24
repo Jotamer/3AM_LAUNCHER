@@ -50,6 +50,11 @@
 - Se corrigió el aviso del botón JUGAR y las listas de tareas en los registros de cambios.
 - Los avisos y ventanas emergentes ahora también se ven en la pantalla de acceso.
 
+**Seguridad**
+
+- Cambiar o restablecer una contraseña cierra las sesiones abiertas en otros equipos.
+- El bloqueo por intentos fallidos ya no se puede saltar probando muchas contraseñas a la vez.
+
 **Actualizaciones**
 
 - El launcher ahora se actualiza solo y muestra estas novedades después de actualizar.

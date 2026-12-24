@@ -524,3 +524,18 @@ textarea.px-in.area.sm{min-height:76px;height:76px}
 #sp-other-wrapper{display:none;margin-top:6px}
 .support .px-note{margin:6px 0}
 .play:disabled{opacity:.5;cursor:default}
+
+/* 1.3.1: nombres en fuente normal */
+.nm,.card-name,.feat-name,#dialog h3{font-family:var(--font-sm);font-weight:700}
+.card-name,.feat-name{font-size:20px;line-height:1.15}
+.nm.px-h,#dialog h3{font-size:22px}
+.nm.px-h2{font-size:17px}
+/* 1.3.1: ventana pequeña */
+@media (max-width:1000px){
+  .det .play{font-size:18px}
+  .vsel .vl{font-size:18px}
+  .vsel select{padding-left:84px}
+  .home-grid{gap:18px}
+  .home-grid .play{font-size:18px;white-space:nowrap}
+  .px-version{display:none}
+}

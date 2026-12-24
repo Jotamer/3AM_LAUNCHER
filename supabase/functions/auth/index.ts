@@ -12,18 +12,13 @@ Deno.serve(async (req) => {
   const { data: u } = await db.from("users").select("*").eq("username_lower", username.trim().toLowerCase()).maybeSingle();
   if (!u) { await hashPassword(password); return bad(); } // igualar tiempos de respuesta
 
-  if (u.locked_until && new Date(u.locked_until) > new Date()) {
-    return json({ error: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo." }, 429);
-  }
-  if (!(await verifyPassword(password, u.password_hash))) {
-    const n = u.failed_attempts + 1;
-    await db.from("users").update(
-      n >= 5 ? { failed_attempts: 0, locked_until: new Date(Date.now() + 5 * 60_000).toISOString() } : { failed_attempts: n },
-    ).eq("id", u.id);
-    return bad();
-  }
+  // El intento se anota en la base ANTES de comprobar la contraseña: así las peticiones en paralelo no se saltan el límite
+  const { data: allowed, error } = await db.rpc("reserve_login_attempt", { uid: u.id });
+  if (error) return json({ error: "No se pudo iniciar sesión. Inténtalo de nuevo." }, 500);
+  if (!allowed) return json({ error: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo." }, 429);
+  if (!(await verifyPassword(password, u.password_hash))) return bad();
   if (!u.active) return json({ error: "Tu cuenta está desactivada. Habla con el staff." }, 403);
 
   await db.from("users").update({ failed_attempts: 0, locked_until: null, last_login: new Date().toISOString() }).eq("id", u.id);
-  return json({ token: await signSession(u.id), id: u.id, name: u.username, role: u.role, avatar_v: u.avatar_v ?? null });
+  return json({ token: await signSession(u.id, u.token_version), id: u.id, name: u.username, role: u.role, avatar_v: u.avatar_v ?? null });
 });

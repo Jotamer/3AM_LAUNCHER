@@ -1,4 +1,4 @@
-# Launcher de eventos
+# Launcher de eventos (Minecraft 1.21.1 + NeoForge 21.1.251)
 
 Login con **usuario de Minecraft + contraseña** (modo no premium). Los moderadores crean las cuentas.
 Estado: primera versión, **sin probar contra servicios reales**. Se prueba por etapas (ver abajo).
@@ -197,7 +197,7 @@ o limita el puerto del servidor por firewall/VPN a los jugadores de confianza.
 El launcher busca actualizaciones en los Releases del repositorio **público** `Jotamer/launcher-releases`
 (el de modpacks es privado y los jugadores no deben tener un token). Se configura en `launcher/package.json` > `build.publish`.
 
-1. Sube el número de `version` en `launcher/package.json` y agrega su sección `## x.y.z` al principio de `launcher/cambios.md`
+1. Sube el número de `version` en `launcher/package.json` y crea `launcher/cambios-x.y.z.md`, que empiece con `## x.y.z`
    (es lo que ven los jugadores después de actualizar).
 2. `cd launcher`, `npm install`, `npm run dist`.
 3. En `launcher-releases` crea un Release con el tag `vX.Y.Z` y adjunta de `launcher/dist/`: el `.exe`, el `.exe.blockmap` y `latest.yml`.

@@ -20,8 +20,9 @@ export const json = (data: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-export const signSession = (id: number) =>
-  create({ alg: "HS256", typ: "JWT" }, { sub: String(id), exp: getNumericDate(60 * 60 * 24 * 30) }, key);
+// tv = users.token_version: al subirlo, todas las sesiones anteriores de esa cuenta dejan de servir
+export const signSession = (id: number, tv = 0) =>
+  create({ alg: "HS256", typ: "JWT" }, { sub: String(id), tv, exp: getNumericDate(60 * 60 * 24 * 30) }, key);
 
 export type Role = "player" | "beta" | "moderator";
 export type User = { id: number; username: string; role: Role; avatar_v?: number | null };
@@ -34,8 +35,10 @@ export async function requireUser(req: Request): Promise<User | Response> {
   if (!token) return json({ error: "No autenticado" }, 401);
   try {
     const payload = await verify(token, key);
-    const { data } = await db.from("users").select("id,username,role,active,avatar_v").eq("id", Number(payload.sub)).single();
+    const { data } = await db.from("users").select("id,username,role,active,avatar_v,token_version").eq("id", Number(payload.sub)).single();
     if (!data || !data.active) return json({ error: "Cuenta no disponible" }, 401);
+    // Las sesiones creadas antes de este cambio no traen tv y cuentan como 0
+    if (Number(payload.tv ?? 0) !== data.token_version) return json({ error: "Sesión cerrada: la contraseña cambió" }, 401);
     return { id: data.id, username: data.username, role: data.role, avatar_v: data.avatar_v ?? null };
   } catch {
     return json({ error: "Sesión inválida" }, 401);

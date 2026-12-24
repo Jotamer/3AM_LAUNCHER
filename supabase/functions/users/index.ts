@@ -1,4 +1,4 @@
-import { db, hashPassword, json, requireUser, verifyPassword } from "../_shared/common.ts";
+import { db, hashPassword, json, requireUser, signSession, verifyPassword } from "../_shared/common.ts";
 
 const NAME = /^[A-Za-z0-9_]{3,16}$/;
 const okPass = (p: unknown) => typeof p === "string" && p.length >= 8 && p.length <= 72;
@@ -15,12 +15,14 @@ Deno.serve(async (req) => {
 
   if (b.action === "changePassword") {
     if (!okPass(b.newPassword)) return json({ error: "La nueva contraseña debe tener entre 8 y 72 caracteres" }, 400);
-    const { data } = await db.from("users").select("password_hash").eq("id", u.id).single();
+    const { data } = await db.from("users").select("password_hash,token_version").eq("id", u.id).single();
     if (!data || !(await verifyPassword(String(b.current ?? ""), data.password_hash))) {
       return json({ error: "La contraseña actual no es correcta" }, 403);
     }
-    await db.from("users").update({ password_hash: await hashPassword(b.newPassword) }).eq("id", u.id);
-    return json({ ok: true });
+    const tv = data.token_version + 1;   // cierra las demás sesiones
+    const { error } = await db.from("users").update({ password_hash: await hashPassword(b.newPassword), token_version: tv }).eq("id", u.id);
+    if (error) return json({ error: "No se pudo cambiar la contraseña" }, 500);
+    return json({ ok: true, token: await signSession(u.id, tv) });   // este equipo sigue con la sesión abierta
   }
 
   if (u.role !== "moderator") return json({ error: "Solo moderadores" }, 403);
@@ -42,10 +44,14 @@ Deno.serve(async (req) => {
     case "reset": {
       if (!okPass(b.password)) return json({ error: "La contraseña debe tener entre 8 y 72 caracteres" }, 400);
       // Las contraseñas de los moderadores solo las cambia cada uno desde "Mi cuenta"
-      const { data: target } = await db.from("users").select("role").eq("id", Number(b.id)).maybeSingle();
+      const { data: target } = await db.from("users").select("role,token_version").eq("id", Number(b.id)).maybeSingle();
       if (!target) return json({ error: "Esa cuenta ya no existe" }, 404);
       if (target.role === "moderator") return json({ error: "La contraseña de un moderador solo la puede cambiar él mismo desde Mi cuenta" }, 403);
-      await db.from("users").update({ password_hash: await hashPassword(b.password), failed_attempts: 0, locked_until: null }).eq("id", Number(b.id));
+      const { error } = await db.from("users").update({
+        password_hash: await hashPassword(b.password), failed_attempts: 0, locked_until: null,
+        token_version: target.token_version + 1,   // expulsa las sesiones abiertas de esa cuenta
+      }).eq("id", Number(b.id));
+      if (error) return json({ error: "No se pudo restablecer la contraseña" }, 500);
       return json({ ok: true });
     }
     case "setRole": {

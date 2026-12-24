@@ -43,7 +43,7 @@ async function download(url, dest, onPct, expectedSha) {
 
   let totalSize = 0;
   try {
-    const h = await fetch(url, { method: "HEAD", redirect: "follow" });
+    const h = await fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(20000) });
     totalSize = Number(h.headers.get("content-length")) || 0;
   } catch (e) {}
 
@@ -338,8 +338,8 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
     throw new Error(`Falló la instalación del modpack: ${err.message}`);
   } finally {
     fs.rmSync(zip, { force: true });
-    fs.rmSync(staging, { recursive: true, force: true });
-    fs.rmSync(work, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });   // B6: sin congelar la ventana
+    await fs.promises.rm(work, { recursive: true, force: true });
   }
 }
 

@@ -12,6 +12,8 @@ const installs = require("./src/installs");
 const persist = require("./src/persist");
 const repair = require("./src/repair");
 const updater = require("./src/updater");
+const log = require("./src/log");
+const { parseJvmArgs } = require("./src/jvm");
 const THEMES = require("./renderer/themes");
 const cfg = require("./config.json");
 
@@ -35,7 +37,7 @@ const pubAcc = (a) => ({ accounts: a.list.map(({ id, name, role, avatar }) => ({
 function rememberAccount(user, token) {
   const a = readAcc();
   const i = a.list.findIndex((x) => x.id === user.id);
-  const entry = { id: user.id, name: user.name, role: user.role, token, avatar: i >= 0 ? a.list[i].avatar : undefined };   // la foto guardada se conserva
+  const entry = { id: user.id, name: user.name, role: user.role, token, at: Date.now(), avatar: i >= 0 ? a.list[i].avatar : undefined };   // la foto guardada se conserva
   if (i >= 0) a.list[i] = entry; else a.list.push(entry);
   a.current = user.id;
   writeAcc(a);
@@ -66,9 +68,24 @@ ipcMain.handle("auth:auto", async () => {
       if (legacy) store.deleteSecret("session"); else forgetAccount(acc.id);
       return { ok: false, saved: pubAcc(readAcc()) };
     }
+    // Sin conexión: con una cuenta validada hace poco se puede jugar lo que ya está instalado
+    if ((!e.status || e.status >= 500) && acc.at && Date.now() - acc.at < OFFLINE_DAYS * 86400000) {
+      me = { id: acc.id, name: acc.name, role: "user", offline: true };
+      return { ok: true, me };
+    }
     return { ok: false, error: "No se pudo conectar con el servidor: " + e.message, saved: pubAcc(a) };
   }
 });
+
+const OFFLINE_DAYS = 7;
+
+// Al volver la conexión se comprueba la cuenta y se sale del modo sin conexión
+async function reconnect() {
+  const user = await api.call("users", { method: "POST", body: { action: "me" } });
+  const token = readAcc().list.find((x) => x.id === user.id)?.token;
+  me = user;
+  if (token) rememberAccount(user, token);
+}
 
 ipcMain.handle("auth:login", async (_e, { username, password }) => {
   if (me && busyMsg()) return { ok: false, error: busyMsg() };
@@ -129,7 +146,12 @@ ipcMain.handle("accounts:remove", (_e, { id }) => {
 });
 
 ipcMain.handle("users", async (_e, body) => {
-  try { return { ok: true, ...(await api.call("users", { method: "POST", body })) }; } catch (e) { return fail(e); }
+  try {
+    const { token, ...res } = await api.call("users", { method: "POST", body });
+    // Al cambiar la contraseña llega una sesión nueva: se guarda aquí y no sale al renderer
+    if (token && me) { api.setSession(token); rememberAccount(me, token); }
+    return { ok: true, ...res };
+  } catch (e) { return fail(e); }
 });
 
 // ---- Ajustes de RAM y argumentos de la JVM
@@ -172,17 +194,6 @@ function getSettings(code) {
   };
 }
 
-// Separa por espacios (respeta comillas). Cada argumento debe empezar con "-".
-// -Xmx/-Xms se rechazan: la memoria se elige en su propio campo.
-function parseJvmArgs(text) {
-  const args = (String(text || "").match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).map((a) => a.replace(/"([^"]*)"|'([^']*)'/g, "$1$2"));
-  for (const a of args) {
-    if (!a.startsWith("-")) return { error: `Argumento inválido: "${a}". Cada argumento debe empezar con "-" (ejemplo: -XX:+UseG1GC).` };
-    if (/^-X(mx|ms)/i.test(a)) return { error: `"${a}" no se puede usar aquí: la memoria se configura en el campo de RAM.` };
-    if (/^-(cp|classpath|jar)$/i.test(a) || /^--class-path/i.test(a)) return { error: `"${a}" no está permitido: lo gestiona el launcher.` };
-  }
-  return { args };
-}
 
 function validateSettings(ramMb, jvmArgs) {
   ramMb = Math.round(Number(ramMb));
@@ -283,16 +294,17 @@ ipcMain.handle("featured:set", async (_e, { code }) => {
 });
 
 // ---- Contacto a los administradores (el backend comprueba el rol en cada llamada)
-// Últimas líneas del juego para adjuntar a un reporte de bugs (sin la ruta personal del equipo)
+// Registros para adjuntar a un reporte de bugs: el del juego y el del launcher (sin tokens ni rutas personales)
 function lastLog() {
-  const text = glog.lines.map((l) => l.s).join("\n").slice(-40000);
-  return text.split(os.homedir()).join("~").split(os.homedir().replace(/\\/g, "/")).join("~");
+  const game = glog.lines.map((l) => l.s).join("\n").slice(-28000);
+  const own = log.tail(11000);
+  return log.clean([game && `===== Juego =====\n${game}`, own && `===== Launcher =====\n${own}`].filter(Boolean).join("\n\n"));
 }
 
 ipcMain.handle("support", async (_e, body) => {
   if (body && body.action === "send") {
     const { attachLog, ...rest } = body;
-    body = attachLog && glog.lines.length ? { ...rest, log: lastLog() } : rest;
+    body = attachLog ? { ...rest, log: lastLog() } : rest;
   }
   try { return { ok: true, ...(await api.call("support", { method: "POST", body })) }; } catch (e) { return fail(e); }
 });
@@ -446,11 +458,20 @@ function migrateInstalls() {
 }
 
 ipcMain.handle("catalog", async () => {
+  let reconnected = false;
   try {
+    if (me?.offline) { await reconnect(); reconnected = true; }
     const c = await api.call("catalog");
+    store.writeJson("catalogo.json", { instances: c.instances, featured: c.featured || null });
     if (Array.isArray(c.existing) && !installing) cleanupDeleted(c.existing);
-    return { ok: true, trashed: store.readJson("launcher.json", {}).trash || [], instances: c.instances, featured: c.featured || null, installed: installedMap(), playing: playing ? playingCode : null };
-  } catch (e) { return fail(e); }
+    return { ok: true, trashed: store.readJson("launcher.json", {}).trash || [], instances: c.instances, featured: c.featured || null, installed: installedMap(), playing: playing ? playingCode : null, reconnected: reconnected ? me : null };
+  } catch (e) {
+    if (me?.offline && e.status !== 401) {
+      const c = store.readJson("catalogo.json", { instances: [] }), installed = installedMap();
+      return { ok: true, offline: true, trashed: [], instances: c.instances.filter((i) => installed[i.code]), featured: null, installed, playing: playing ? playingCode : null };
+    }
+    return fail(e);
+  }
 });
 
 ipcMain.handle("installs:sizes", async (_e, { code }) => {
@@ -862,6 +883,7 @@ else app.on("second-instance", () => {
 
 app.whenReady().then(() => {
   if (!primary) return;
+  log.start(app.getPath("userData"), app.getVersion());
   // Equipo sin uso previo del launcher: no se muestran "novedades" (se comprueba antes de iniciar sesión)
   freshInstall = !readAcc().list.length && !store.loadSecret("session") && !installs.codes().length;
   migrateInstalls(); createWindow(); updater.start(send); presence.start(cfg.discordClientId); });

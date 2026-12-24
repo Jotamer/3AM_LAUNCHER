@@ -214,9 +214,20 @@ $("#login-form").onsubmit = async (e) => {
   const r = await L.autoLogin();
   splash.set(0.4);
   if (r.ok) await enter(r.me, splash);
-  else { show("login"); renderSaved(r.saved); if (r.error) $("#login-err").textContent = r.error; }
+  else { show("login"); renderSaved(r.saved); if (r.error) showRetry(r.error); }
   await splash.finish();
 })();
+
+// Falló la conexión al abrir: se ofrece volver a intentarlo sin cerrar el launcher
+function showRetry(error) {
+  const el = $("#login-err");
+  el.innerHTML = `${esc(error)} <button type="button" class="px-link">Reintentar</button>`;
+  el.querySelector("button").onclick = async () => {
+    el.textContent = "Conectando…";
+    const r = await L.autoLogin();
+    if (r.ok) await enter(r.me); else { renderSaved(r.saved); if (r.error) showRetry(r.error); else el.textContent = ""; }
+  };
+}
 
 async function enter(user, progress) {
   me = user;
@@ -256,6 +267,7 @@ function isOutdated(i) {
 }
 
 function installState(i, v) {
+  if (offline) return { label: "Instalar instancia", on: false, tip: "Necesitas conexión para instalar o actualizar" };
   const mine = instOf(i, v);
   if (mine) {
     return (mine.revision || 0) < (v.revision || 0)
@@ -265,15 +277,22 @@ function installState(i, v) {
   return { label: newestPublic(i)?.id === v.id && inLatest(i) ? "Actualizar Instancia" : "Instalar instancia", on: true };
 }
 
+let offline = false, lastCatalog = "";
 async function refresh() {
   const c = await L.catalog();
   if (!c.ok) return c.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : toast("No se pudo actualizar la lista: " + c.error);
+  if (c.reconnected) { offline = false; return enter(c.reconnected); }
+  if (c.offline && !offline) toast("Sin conexión: puedes jugar lo que ya está instalado.");
+  offline = !!c.offline;
   instances = c.instances; installed = c.installed; playingCode = c.playing; featuredCode = c.featured ? c.featured.code : null;
+  // Solo se redibuja el detalle si algo cambió, para no borrar mensajes ni cerrar el selector
+  const snapshot = JSON.stringify([instances, installed, playingCode, offline]);
+  const changed = snapshot !== lastCatalog; lastCatalog = snapshot;
   noticeTrash(c.trashed);
   notifyChanges(); renderList(); checkInbox();
   if (!$("#view-home").hidden) renderHome();
   if (!$("#view-edit").hidden && edit && !instances.some((x) => x.code === edit.code)) { sel = null; edit = null; showView("instances"); renderList(); }
-  if (sel && !busy && !$("#view-instance").hidden) renderDetail();
+  if (changed && sel && !busy && !$("#view-instance").hidden) renderDetail();
 }
 
 function notifyChanges() {
@@ -1299,7 +1318,8 @@ $("#nav-support").onclick = () => goto(me && me.role === "moderator" ? "inbox" :
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-goto]"); if (b) goto(b.dataset.goto); });
 
 // FUENTE PIXEL (Incluye .nav-btn para filtrado correcto)
-const PX_SEL = ".play,.ghost,.nav-btn,.px-h,.px-h2,.px-sq,.px-btn,.px-title,.feat-name,.feat-badge,.card-name,.sbox-t,.vsel .vl,#dialog h3";
+// Los nombres escritos por usuarios usan la fuente normal (clase nm, tarjetas y diálogos): conservan tildes y eñes
+const PX_SEL = ".play,.ghost,.nav-btn,.px-h:not(.nm),.px-h2:not(.nm),.px-sq,.px-btn,.px-title,.feat-badge,.sbox-t,.vsel .vl";
 const pxPlain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[¿¡]/g, "");
 function pxFixEl(el) {
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
