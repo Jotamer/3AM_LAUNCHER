@@ -9,28 +9,29 @@
     "dist": "electron-builder --win"
   },
   "dependencies": {
-    "electron-updater": "^6.8.12",
-    "minecraft-launcher-core": "^3.18.2",
-    "discord-rpc": "^4.0.1"
+    "discord-rpc": "^4.0.1",
+    "electron-updater": "^6.8.11",
+    "minecraft-launcher-core": "^3.18.2"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   },
   "build": {
-    
     "appId": "com.3amstudios.launcher",
     "productName": "3AM Launcher",
     "copyright": "Copyright © 2026 Mister_Jota",
-    
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
     },
     "publish": [
-      { "provider": "github", "owner": "Jotamer", "repo": "launcher-releases" }
+      {
+        "provider": "github",
+        "owner": "Jotamer",
+        "repo": "launcher-releases"
+      }
     ],
-    
     "files": [
       "main.js",
       "preload.js",
@@ -53,6 +54,18 @@
     }
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@33.4.11": true,
+    "electron-winstaller@5.4.0": true
+  },
+  "overrides": {
+    "adm-zip": "^0.6.1",
+    "request": {
+      "form-data": "^2.5.6",
+      "qs": "^6.16.0",
+      "tough-cookie": "^4.1.4"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
