@@ -1,4 +1,4 @@
-# Launcher de eventos (Minecraft 1.21.1 + NeoForge 21.1.251)
+# Launcher de eventos
 
 Login con **usuario de Minecraft + contraseña** (modo no premium). Los moderadores crean las cuentas.
 Estado: primera versión, **sin probar contra servicios reales**. Se prueba por etapas (ver abajo).
