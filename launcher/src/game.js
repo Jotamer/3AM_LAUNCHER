@@ -5,10 +5,10 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
-const { Client } = require("minecraft-launcher-core");
 const { dataDir, instancesDir } = require("./store");
 const installs = require("./installs");
 const persist = require("./persist");
+const delta = require("./delta");
 
 
 
@@ -25,17 +25,28 @@ const dirs = () => {
 
 const ensure = (p) => { fs.mkdirSync(p, { recursive: true }); return p; };
 
-function sha256OfFile(file) {
-  return new Promise((resolve, reject) => {
-    const h = crypto.createHash("sha256");
-    fs.createReadStream(file).on("data", (c) => h.update(c)).on("end", () => resolve(h.digest("hex"))).on("error", reject);
-  });
-}
+const { sha256File } = require("./github");
 
 
 
 // GESTOR DE DESCARGAS
-async function download(url, dest, onPct, expectedSha) {
+let active = null;   // descarga que el jugador puede cancelar
+function cancelDownload() {
+  if (!active) return false;
+  active.cancelled = true;
+  active.stop?.();
+  return true;
+}
+const cancelledError = () => Object.assign(new Error("Descarga cancelada."), { cancelled: true });
+
+async function download(url, dest, onPct, expectedSha, { cancellable } = {}) {
+  const task = { cancelled: false, stop: null };
+  if (cancellable) active = task;
+  try { return await downloadTask(task, url, dest, onPct, expectedSha); }
+  finally { if (active === task) active = null; }
+}
+
+async function downloadTask(task, url, dest, onPct, expectedSha) {
   const attempts = expectedSha ? 3 : 1;
   let lastErr = null;
   const sysRoot = process.env.SystemRoot || "C:\\Windows";
@@ -47,7 +58,13 @@ async function download(url, dest, onPct, expectedSha) {
     totalSize = Number(h.headers.get("content-length")) || 0;
   } catch (e) {}
 
+  // Con SHA-256 se puede reanudar un archivo a medias: al final se comprueba que quedó bien
+  const resume = Boolean(expectedSha) && fs.existsSync(curlPath);
+  if (!expectedSha) fs.rmSync(dest, { force: true });
+  else if (fs.existsSync(dest) && (await sha256File(dest)) === expectedSha.toLowerCase()) return;
+
   for (let i = 1; i <= attempts; i++) {
+    if (task.cancelled) throw cancelledError();
     try {
       if (fs.existsSync(curlPath)) {
         console.log(`[Descarga] Iniciando con curl... (Tamaño esperado: ${(totalSize / 1024 / 1024).toFixed(2)} MB)`);
@@ -56,8 +73,9 @@ async function download(url, dest, onPct, expectedSha) {
           const p = spawn(curlPath, [
             "-L", "-sS", "--fail", "--retry", "3", "--connect-timeout", "20",
             "--speed-limit", "1024", "--speed-time", "60",   // corta una conexión colgada
-            "-o", dest, url,
+            ...(resume ? ["-C", "-"] : []), "-o", dest, url,
           ], { windowsHide: true });
+          task.stop = () => p.kill();
           let errLog = "";
           p.stderr.on("data", (d) => (errLog += d.toString()));
           
@@ -72,7 +90,10 @@ async function download(url, dest, onPct, expectedSha) {
 
           p.on("close", (code) => {
             clearInterval(timer);
-            if (code === 0) resolve(); else reject(new Error(errLog));
+            if (code === 0) return resolve();
+            // El servidor no permite continuar desde donde quedó: se empieza de cero
+            if (code === 33 || /\b416\b/.test(errLog)) fs.rmSync(dest, { force: true });
+            reject(new Error(errLog || `curl terminó con el código ${code}`));
           });
           p.on("error", (err) => {
             clearInterval(timer);
@@ -81,7 +102,9 @@ async function download(url, dest, onPct, expectedSha) {
         });
       } else {
         console.log("[Descarga] Iniciando con fetch (curl no encontrado)...");
-        const r = await fetch(url);
+        const abort = new AbortController();
+        task.stop = () => abort.abort();
+        const r = await fetch(url, { signal: abort.signal });
         if (!r.ok) throw new Error(`Descarga fallida (${r.status})`);
         const total = Number(r.headers.get("content-length")) || 0;
         let got = 0;
@@ -96,19 +119,21 @@ async function download(url, dest, onPct, expectedSha) {
 
       if (!expectedSha) return;
 
-      const actual = await sha256OfFile(dest);
+      const actual = await sha256File(dest);
       if (actual === expectedSha.toLowerCase()) {
         console.log(`[Descarga] OK (${onDisk} bytes, sha256 ${actual})`);
         return;
       }
       lastErr = new Error(`El archivo descargado está dañado (SHA-256 esperado ${expectedSha.toLowerCase()}, obtenido ${actual}).`);
       console.warn(`[Descarga] intento ${i}/${attempts}: ${lastErr.message}`);
+      fs.rmSync(dest, { force: true });
     } catch (err) {
+      if (task.cancelled) throw cancelledError();
       lastErr = err;
       console.warn(`[Descarga] intento ${i}/${attempts} falló: ${err.message}`);
     }
   }
-  fs.rmSync(dest, { force: true });
+  if (!resume) fs.rmSync(dest, { force: true });   // si se puede reanudar, lo descargado se conserva
   throw lastErr;
 }
 
@@ -193,37 +218,49 @@ async function extractZip(zipPath, destDir) {
 
 
 // INSTALACION DE DEPENDENCIAS CORE
-async function ensureJava(status) {
+// La última versión de Java de Adoptium, con su SHA-256. Se extrae aparte y solo se renombra si terminó bien.
+async function installJava(major, status) {
   const { runtime, tmp } = dirs();
-  const root = path.join(runtime, "java21");
-  let j = findJava(root);
-  if (j) return j;
+  const root = path.join(runtime, `java${major}`);
+  let found = findJava(root);
+  if (found) return found;
 
-  ensure(tmp);
-  const zip = path.join(tmp, "java21.zip");
-  status("Descargando Java 21", 0);
+  const api = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse`;
+  const r = await fetch(api, { signal: AbortSignal.timeout(20000) });
+  const pack = r.ok ? (await r.json())[0]?.binary?.package : null;
+  if (!pack?.link || !pack?.checksum) throw new Error(`No se pudo consultar la descarga de Java ${major}. Inténtalo de nuevo en unos minutos.`);
 
-  const javaUrl = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.4%2B7/OpenJDK21U-jre_x64_windows_hotspot_21.0.4_7.zip";
-  await download(javaUrl, zip, (p) => status("Descargando Java 21", p));
+  ensure(tmp); ensure(runtime);
+  const zip = path.join(tmp, `java${major}.zip`), partial = `${root}.tmp`;
+  status(`Descargando Java ${major}`, 0);
+  await download(pack.link, zip, (p) => status(`Descargando Java ${major}`, p), pack.checksum);
 
   status("Instalando Java", null);
   try {
-    await extractZip(zip, root);
+    fs.rmSync(partial, { recursive: true, force: true });
+    await extractZip(zip, partial);
+    if (!findJava(partial)) throw new Error("No se encontró javaw.exe en el paquete.");
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.renameSync(partial, root);
   } catch (err) {
-    throw new Error(`Error al extraer Java 21: ${err.message}`);
+    throw new Error(`Error al instalar Java ${major}: ${err.message}`);
   } finally {
     fs.rmSync(zip, { force: true });
+    fs.rmSync(partial, { recursive: true, force: true });
   }
-
-  j = findJava(root);
-  if (!j) throw new Error("No se pudo encontrar javaw.exe tras la instalación.");
-  return j;
+  return findJava(root);
 }
+
+const ensureJava = (status) => installJava(21, status);
 
 async function ensureNeoForge(javaw, nf, status) {
   const { shared, tmp } = dirs();
   const id = `neoforge-${nf}`;
-  if (fs.existsSync(path.join(shared, "versions", id, `${id}.json`))) return id;
+  const versionDir = path.join(shared, "versions", id);
+  // La marca existe mientras el instalador trabaja: si quedó, la instalación anterior no terminó
+  const marker = path.join(shared, "versions", `${id}.instalando`);
+  if (fs.existsSync(path.join(versionDir, `${id}.json`)) && !fs.existsSync(marker)) return id;
+  fs.rmSync(versionDir, { recursive: true, force: true });
   ensure(shared); ensure(tmp);
   const lp = path.join(shared, "launcher_profiles.json");
   if (!fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ profiles: {} }));
@@ -234,6 +271,8 @@ async function ensureNeoForge(javaw, nf, status) {
 
   status("Instalando NeoForge (puede tardar varios minutos)", null);
   const java = javaw.replace(/javaw\.exe$/i, "java.exe");
+  ensure(path.dirname(marker));
+  fs.writeFileSync(marker, "");
   await new Promise((resolve, reject) => {
     const p = spawn(java, ["-jar", jar, "--installClient", shared], { windowsHide: true });
     let log = "";
@@ -241,7 +280,8 @@ async function ensureNeoForge(javaw, nf, status) {
     p.stderr.on("data", (d) => (log += d));
     p.on("error", reject);
     p.on("close", (c) => (c === 0 ? resolve() : reject(new Error("Falló la instalación de NeoForge:\n" + log.slice(-600)))));
-  });
+  }).catch((e) => { fs.rmSync(versionDir, { recursive: true, force: true }); throw e; });
+  fs.rmSync(marker, { force: true });
   fs.rmSync(jar, { force: true });
   return id;
 }
@@ -280,9 +320,35 @@ function checkSpace(size, target, extra = 0) {
   }
 }
 
+// Marca de qué .zip es lo que quedó en la carpeta temporal: así una descarga parcial cancelada continúa donde quedó
+const partialMark = (staging) => `${staging}.sha`;
+const readText = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+
+async function partialDownload(code, folder, info, staging, status) {
+  const base = [folder, "latest", ...installs.list(code).map((x) => x.folder)]
+    .map((f) => installs.dirOf(code, f)).find((d) => installs.hasMods(d));
+  if (!base || !info.size || info.size < (info.partialMin ?? 20 * 1048576)) return false;
+  const abort = new AbortController(), task = { cancelled: false, stop: () => abort.abort() };
+  active = task;
+  const mark = partialMark(staging);
+  const discard = () => { fs.rmSync(mark, { force: true }); fs.rmSync(staging, { recursive: true, force: true }); };
+  try {
+    if (!info.sha256 || readText(mark) !== info.sha256) discard();
+    ensure(staging);
+    if (info.sha256) fs.writeFileSync(mark, info.sha256);
+    if (await delta.build({ url: info.url, size: info.size, base, staging, status, signal: abort.signal })) { fs.rmSync(mark, { force: true }); return true; }
+  } catch (e) {
+    if (task.cancelled) { if (!info.sha256) discard(); throw cancelledError(); }
+    abort.abort();   // detiene las demás descargas en curso antes de pasar al .zip completo
+    console.warn("[Parcial] Se descargará completo:", e.message);
+  } finally { if (active === task) active = null; }
+  discard();
+  return false;
+}
+
 // folder = carpeta de destino ("latest" o el número de versión). previous = qué hacer con lo que había en "latest":
 // "keep" (pasa a la carpeta de su versión), "delete" (se elimina) o nada (se actualiza en el sitio).
-async function installInstance(code, info, status, { folder, previous, meta }) {
+async function installInstance(code, info, status, { folder, previous, keepMine, full, meta }) {
   const { tmp } = dirs();
   const dir = installs.dirOf(code, folder);
   ensure(tmp);
@@ -292,17 +358,24 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
   let extra = 0;
   for (const d of [persist.dataDir(code), inPlace ? dir : null]) if (d && fs.existsSync(d)) extra += await installs.sizeOf(d);
   checkSpace(info.size, installs.codeDir(code), extra);
-  const zip = path.join(tmp, `inst-${code}.zip`);
+  // El nombre lleva el SHA-256: una descarga a medias se reanuda solo si es el mismo archivo
+  const zipName = `inst-${code}-${String(info.sha256 || "sin-verificar").slice(0, 12)}.zip`;
+  for (const n of fs.readdirSync(tmp)) if (n.startsWith(`inst-${code}-`) && n.endsWith(".zip") && n !== zipName) fs.rmSync(path.join(tmp, n), { force: true });
+  const zip = path.join(tmp, zipName);
   const staging = path.join(tmp, `inst-${code}-extract`);
 
-  await download(info.url, zip, (p) => status("Descargando modpack", p), info.sha256);
+  // Si ya hay una versión instalada, primero se intenta bajar solo lo que cambió
+  // full = reinstalar: se baja el .zip entero, sin aprovechar nada de lo que ya está en el equipo
+  if (full) fs.rmSync(partialMark(staging), { force: true });
+  const reused = !full && (await partialDownload(code, folder, info, staging, status));
+  if (!reused) await download(info.url, zip, (p) => status("Descargando modpack", p, true), info.sha256, { cancellable: true });
 
   status("Instalando archivos", null);
-  fs.rmSync(staging, { recursive: true, force: true });
+  if (!reused) fs.rmSync(staging, { recursive: true, force: true });
   ensure(staging);
 
   try {
-    await extractZip(zip, staging);
+    if (!reused) await extractZip(zip, staging);
 
     const root = findPackRoot(staging);
     if (!root) {
@@ -321,14 +394,17 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
       const mods = path.join(dir, "mods");
       await fs.promises.cp(dir, work, { recursive: true, preserveTimestamps: true, filter: (src) => src !== mods });
     } else ensure(work);
-    await fs.promises.cp(root, work, { recursive: true, force: true });
+    const myOptions = inPlace && fs.existsSync(path.join(root, "options.txt")) ? persist.readOptions(path.join(work, "options.txt")) : null;
+    await fs.promises.cp(root, work, { recursive: true, force: true, filter: inPlace ? keepsPlayerFiles(root, keepMine) : undefined });
+    if (myOptions) persist.mergeOptions(path.join(work, "options.txt"), myOptions);
+    if (keepMine && inPlace) keepPlayerMods(dir, work);
 
     const rootManifest = path.join(staging, "manifest.json");
     if (root !== staging && fs.existsSync(rootManifest) && !fs.existsSync(path.join(work, "manifest.json"))) {
       fs.copyFileSync(rootManifest, path.join(work, "manifest.json"));
     }
     if (!inPlace) await persist.apply(code, work);
-    installs.writeMeta(work, { ...meta, mods: await installs.modManifest(work) });
+    installs.writeMeta(work, { ...meta, mods: await installs.modManifest(root) });   // solo los del modpack
 
     await swap(code, dir, folder, previous, work);
     console.log(`[Instalación] Raíz del modpack: ${root} | destino: ${dir}`);
@@ -340,6 +416,33 @@ async function installInstance(code, info, status, { folder, previous, meta }) {
     fs.rmSync(zip, { force: true });
     await fs.promises.rm(staging, { recursive: true, force: true });   // B6: sin congelar la ventana
     await fs.promises.rm(work, { recursive: true, force: true });
+  }
+}
+
+// Actualizando en el sitio, lo del jugador no se reemplaza por lo que traiga el .zip: sus mundos y su lista de
+// servidores nunca, y conservando cambios, tampoco los archivos de config/ que ya tenga. (options.txt se mezcla aparte.)
+function keepsPlayerFiles(root, keepMine) {
+  return (src, dest) => {
+    const [top, ...rest] = path.relative(root, src).split(path.sep);
+    if (!fs.existsSync(dest)) return true;
+    if (top === "saves") return rest.length === 0;   // un mundo que ya existe se deja entero
+    if (top === "servers.dat" || (keepMine && top === "config")) return !fs.statSync(dest).isFile();
+    return true;
+  };
+}
+
+// Mods que puso o desactivó el jugador: se distinguen con la lista guardada al instalar
+function keepPlayerMods(dir, work) {
+  const known = installs.readMeta(dir)?.mods;
+  if (!known) return;
+  const fromPack = new Set(known.map((m) => m.name));
+  let files = [];
+  try { files = fs.readdirSync(path.join(dir, "mods")); } catch {}
+  for (const name of files) {
+    const base = name.replace(/\.disabled$/i, "");
+    if (!/\.jar$/i.test(base) || (name === base && fromPack.has(name))) continue;
+    if (name !== base) fs.rmSync(path.join(work, "mods", base), { force: true });
+    fs.copyFileSync(path.join(dir, "mods", name), path.join(work, "mods", name));
   }
 }
 
@@ -378,8 +481,9 @@ function removeInstance(code) {
     } else fs.rmSync(dir, { recursive: true, force: true });
   }
   fs.rmSync(path.join(tmp, `inst-${n}.failed.zip`), { force: true });
-  fs.rmSync(path.join(tmp, `inst-${n}.zip`), { force: true });
+  try { for (const f of fs.readdirSync(tmp)) if (f.startsWith(`inst-${n}-`) && f.endsWith(".zip")) fs.rmSync(path.join(tmp, f), { force: true }); } catch {}
   fs.rmSync(path.join(tmp, `inst-${n}-extract`), { recursive: true, force: true });
+  fs.rmSync(partialMark(path.join(tmp, `inst-${n}-extract`)), { force: true });
   return trashed;
 }
 
@@ -432,8 +536,16 @@ function gcArgsFor(javaMajor, extraJvmArgs = []) {
   return ["-XX:+UseZGC", ...(javaMajor < 24 ? ["-XX:+ZGenerational"] : [])];
 }
 
-function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, javaMajor, user, memory, extraJvmArgs = [], onClose, onLog }) {
+// Entrar directo a un servidor: desde 1.20 existe "quick play"; antes se usa --server/--port
+function quickPlayFor(mc, address) {
+  if (!address || !/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(address)) return null;
+  const [major, minor = 0] = String(mc).split(".").map(Number);
+  return { type: major > 1 || minor >= 20 ? "multiplayer" : "legacy", identifier: address };
+}
+
+function launch({ server, gameDir, mc, nf, loader = "neoforge", versionId, javaw, javaMajor, user, memory, minMemory, extraJvmArgs = [], onClose, onLog }) {
   const { shared } = dirs();
+  const { Client } = require("minecraft-launcher-core");   // pesada: se carga al jugar, no al abrir el launcher
   const launcher = new Client();
 
   launcher.on("debug", (e) => { console.log("[MLC Debug]:", e); if (onLog) onLog("l", String(e)); });   
@@ -453,7 +565,6 @@ function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, javaMa
 
   const performanceArgs = [
     ...gcArgsFor(javaMajor, extraJvmArgs),
-    "-XX:+AlwaysPreTouch",
     "-XX:+DisableExplicitGC",
     "-XX:+PerfDisableSharedMem",
     "-Dforge.forceNoDataFixer=true" 
@@ -471,8 +582,9 @@ function launch({ gameDir, mc, nf, loader = "neoforge", versionId, javaw, javaMa
     root: shared,
     javaPath: javaw,
     version: { number: mc, type: "release", custom },
-    memory: { max: memory, min: memory },
+    memory: { max: memory, min: minMemory || memory },
     customArgs: [...jvmArgs, ...performanceArgs, ...extraJvmArgs],
+    ...(quickPlayFor(mc, server) ? { quickPlay: quickPlayFor(mc, server) } : {}),
     overrides: { gameDirectory: gameDir },
   });
 }
@@ -495,31 +607,7 @@ async function javaMajorFor(mc) {
   }
 }
 
-async function ensureJavaFor(major, status) {
-  if (major === 21) return ensureJava(status);
-  const { runtime, tmp } = dirs();
-  const root = path.join(runtime, `java${major}`);
-  let j = findJava(root);
-  if (j) return j;
-
-  ensure(tmp);
-  const zip = path.join(tmp, `java${major}.zip`);
-  status(`Descargando Java ${major}`, 0);
-  const url = `https://api.adoptium.net/v3/binary/latest/${major}/ga/windows/x64/jre/hotspot/normal/eclipse`;
-  await download(url, zip, (p) => status(`Descargando Java ${major}`, p));
-
-  status("Instalando Java", null);
-  try {
-    await extractZip(zip, root);
-  } catch (err) {
-    throw new Error(`Error al extraer Java ${major}: ${err.message}`);
-  } finally {
-    fs.rmSync(zip, { force: true });
-  }
-  j = findJava(root);
-  if (!j) throw new Error(`No se pudo encontrar javaw.exe de Java ${major} tras la instalación.`);
-  return j;
-}
+const ensureJavaFor = (major, status) => installJava(major, status);
 
 async function ensureFabric(mc, loaderVersion, status) {
   const { shared } = dirs();
@@ -546,4 +634,4 @@ async function ensureLoader({ loader, mc, loaderVersion, javaw, status }) {
 
 
 // EXPORTACION DE MODULO
-module.exports = { ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava, dirs, gcArgsFor };
+module.exports = { download, ensureJava, ensureJavaFor, javaMajorFor, ensureFabric, ensureLoader, ensureNeoForge, installInstance, extractZip, removeInstance, readBanner, readManifest, launch, offlineUuid, findJava, dirs, gcArgsFor, quickPlayFor, cancelDownload };

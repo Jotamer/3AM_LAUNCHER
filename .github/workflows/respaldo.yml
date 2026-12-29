@@ -1,0 +1,29 @@
+name: Respaldo de la base
+# Necesita dos secretos del repositorio (Settings > Secrets and variables > Actions):
+#   SUPABASE_DB_URL  cadena de conexión "Session pooler" de Supabase (Connect), con la contraseña de la base
+#   BACKUP_PASSWORD  contraseña para cifrar la copia (guárdala fuera de GitHub: sin ella no se puede abrir)
+# Restaurar: gpg -d respaldo.sql.gz.gpg | gunzip > respaldo.sql
+on:
+  schedule:
+    - cron: "17 7 * * *"   # cada día; además evita que el proyecto se pause por inactividad
+  workflow_dispatch:
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exportar y cifrar
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Sin los secretos no se hace nada (y no falla)
+          if [ -z "$DB_URL" ] || [ -z "$PASS" ]; then echo "::notice::Faltan SUPABASE_DB_URL o BACKUP_PASSWORD: no se hizo respaldo."; exit 0; fi
+          docker run --rm -e DB_URL postgres:17 sh -c 'pg_dump "$DB_URL" --schema=public --no-owner' | gzip \
+            | gpg --batch --symmetric --cipher-algo AES256 --passphrase "$PASS" -o respaldo.sql.gz.gpg
+      - uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: ignore
+          name: respaldo-${{ github.run_id }}
+          path: respaldo.sql.gz.gpg
+          retention-days: 90

@@ -105,7 +105,7 @@
       }
       if (l.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].includes("-")) {
         const head = cells(l), al = cells(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : /^:-/.test(c) ? "left" : ""));
-        const td = (t, c, k) => `<${t}${al[k] ? ` style="text-align:${al[k]}"` : ""}>${inline(c || "")}</${t}>`;
+        const td = (t, c, k) => `<${t}${al[k] ? ` class="al-${al[k]}"` : ""}>${inline(c || "")}</${t}>`;
         let rows = ""; i += 2;
         while (i < lines.length && lines[i].trim() && lines[i].includes("|")) { rows += "<tr>" + head.map((_h, k) => td("td", cells(lines[i])[k], k)).join("") + "</tr>"; i++; }
         out += `<div class="md-table"><table><thead><tr>${head.map((h, k) => td("th", h, k)).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`; continue;

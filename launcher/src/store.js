@@ -57,6 +57,12 @@ const instancesDir = () => {
   return defaultInstancesDir();
 };
 
+// Carpeta elegida que ahora no está disponible (por ejemplo, un disco externo desconectado)
+const missingDir = () => {
+  const d = readJson("launcher.json", {}).instancesDir;
+  return typeof d === "string" && path.isAbsolute(d) && instancesDir() !== d ? d : null;
+};
+
 const setInstancesDir = (d) => {
   const s = readJson("launcher.json", {});
   if (d) s.instancesDir = d; else delete s.instancesDir;
@@ -66,4 +72,4 @@ const setInstancesDir = (d) => {
 
 
 // EXPORTACION DE MODULO
-module.exports = { writeAtomic, readJson, writeJson, saveSecret, loadSecret, deleteSecret, dataDir, defaultInstancesDir, instancesDir, setInstancesDir };
+module.exports = { writeAtomic, readJson, writeJson, saveSecret, loadSecret, deleteSecret, dataDir, defaultInstancesDir, instancesDir, missingDir, setInstancesDir };

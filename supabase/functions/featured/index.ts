@@ -1,4 +1,4 @@
-import { db, json, requireUser } from "../_shared/common.ts";
+import { audit, db, json, requireUser } from "../_shared/common.ts";
 
 // Solo moderadores: elegir la instancia destacada de Inicio. Debe tener al menos una versión pública (stable).
 Deno.serve(async (req) => {
@@ -18,5 +18,6 @@ Deno.serve(async (req) => {
 
   const { error } = await db.from("app_settings").upsert({ key: "featured_instance", value: { code }, updated_at: new Date().toISOString(), updated_by: u.id });
   if (error) return json({ error: error.message }, 500);
+  await audit(u, "destacar instancia", String(code));
   return json({ ok: true, code });
 });

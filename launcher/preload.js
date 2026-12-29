@@ -3,6 +3,7 @@ const inv = (ch) => (a) => ipcRenderer.invoke(ch, a);
 const on = (ch) => (cb) => ipcRenderer.on(ch, (_e, p) => cb(p));
 
 contextBridge.exposeInMainWorld("L", {
+  boot: inv("app:boot"),
   autoLogin: inv("auth:auto"),
   login: inv("auth:login"),
   logout: () => ipcRenderer.invoke("auth:logout"),
@@ -20,6 +21,10 @@ contextBridge.exposeInMainWorld("L", {
   setInstancesDir: inv("instances:set"),
   catalog: inv("catalog"),
   play: inv("play"),
+  ping: inv("server:ping"),
+  releases: () => ipcRenderer.invoke("releases:list"),
+  badges: inv("badges"),
+  pickBadge: () => ipcRenderer.invoke("badges:pick"),
   install: inv("instance:install"),
   banner: inv("instance:banner"),
   getSettings: inv("settings:get"),
@@ -48,6 +53,11 @@ contextBridge.exposeInMainWorld("L", {
   onUpdate: on("update"),
   keepOptions: inv("persist:options"),
   trashResolve: inv("trash:resolve"),
+  openCrash: inv("crash:open"),
+  sendCrash: inv("crash:send"),
+  cancelDownload: inv("download:cancel"),
+  useDefaultDir: inv("instances:useDefault"),
+  promote: inv("admin:promote"),
   appVersion: () => ipcRenderer.invoke("app:version"),
   modify: inv("admin:modify"),
   deleteVersion: inv("admin:deleteVersion"),

@@ -1,6 +1,7 @@
 {
   "functionsUrl": "https://rwwevadglghcwyrjccio.supabase.co/functions/v1",
   "githubRepo": "Jotamer/modpacks",
+  "launcherRepo": "Jotamer/3AM_Launcher",
   "minecraft": "1.21.1",
   "neoforge": "21.1.251",
   "memory": "4G",

@@ -1,4 +1,4 @@
-import { db, json } from "../_shared/common.ts";
+import { clientIp, db, json, sha256 } from "../_shared/common.ts";
 
 // Solicitudes SIN sesión desde la pantalla de inicio de sesión: pedir una cuenta o pedir restaurar una.
 // No crea ni modifica cuentas: solo deja un mensaje para los moderadores, enviado por el "Servicio de Solicitudes".
@@ -6,12 +6,7 @@ import { db, json } from "../_shared/common.ts";
 const NAME = /^[A-Za-z0-9_]{3,16}$/;                  // usuario de Minecraft Java
 const DISCORD = /^[\p{L}\p{N}_.#-]{2,37}$/u;           // usuario de Discord (con o sin #0000)
 const MAX_PER_HOUR_IP = 5;                            // solicitudes por hora desde la misma conexión
-const MAX_PER_HOUR_ALL = 40;                          // tope general por hora, por si cambian de conexión
-
-async function sha256(s: string) {
-  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
-  return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
-}
+const MAX_PER_HOUR_ALL = 200;                         // tope general por hora, por si cambian de conexión
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
@@ -31,7 +26,7 @@ Deno.serve(async (req) => {
   }
 
   // Límite contra spam
-  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("cf-connecting-ip") || "";
+  const ip = clientIp(req);
   const ipHash = ip ? await sha256("solicitud:" + ip) : null;
   const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   if (ipHash) {
@@ -44,6 +39,14 @@ Deno.serve(async (req) => {
   // Si ya hay una igual sin leer, no se duplica (el jugador igual ve el aviso de éxito)
   const { data: dup } = await db.from("support_messages").select("id").eq("role", "service").eq("message", message).is("read_at", null).limit(1);
   if (dup && dup.length) return json({ ok: true });
+
+  // Aviso para el moderador (el solicitante no lo ve)
+  if (b.kind === "restore") {
+    const { data: acc } = await db.from("users").select("discord").eq("username_lower", username.toLowerCase()).maybeSingle();
+    const given = String(b.discord).trim().toLowerCase();
+    message += !acc ? " [no existe esa cuenta]" : !acc.discord ? " [la cuenta no tiene Discord registrado]"
+      : acc.discord.toLowerCase() === given ? " [Discord COINCIDE con el registrado]" : " [OJO: el Discord NO coincide con el registrado]";
+  }
 
   const { error } = await db.from("support_messages").insert({
     user_id: null, username: "3AM Launcher", role: "service", type: "Solicitud", message, ip_hash: ipHash,

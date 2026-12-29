@@ -1,6 +1,6 @@
-import { db, json, requireUser } from "../_shared/common.ts";
+import { audit, db, json, requireUser } from "../_shared/common.ts";
 
-const VERSION = /^(testing )?\d+\.\d+\.\d+$/;
+const VERSION = /^(testing )?\d+\.\d+\.\d+$/;   // "testing " solo lo envían launchers anteriores a 1.3.2
 const LOADERS = ["fabric", "neoforge"];
 const MC_VERSION = /^\d+\.\d+(\.\d+)?$/;
 const LOADER_VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
@@ -15,14 +15,24 @@ Deno.serve(async (req) => {
   const b = await req.json().catch(() => ({}));
   const code = Number(b.code);
   if (!Number.isInteger(code) || code < 1) return json({ error: "El código debe ser un entero positivo" }, 400);
-  const version = typeof b.version === "string" ? b.version.trim() : "";
-  if (version && !VERSION.test(version)) return json({ error: 'Versión inválida. Usa "1.1.1" o "testing 1.1.1"' }, 400);
+  const raw = typeof b.version === "string" ? b.version.trim() : "";
+  if (raw && !VERSION.test(raw)) return json({ error: 'Versión inválida. Usa el formato "1.1.1"' }, 400);
+  const version = raw.replace(/^testing /, "");
+  const testing = !!b.testing || raw !== version;
+  const variant = b.variant === "optimizada" ? "optimizada" : "normal";
 
   const { data: inst } = await db.from("instances").select("name,mc_version,loader,loader_version").eq("code", code).maybeSingle();
   let versionExists = false;
   if (inst && version) {
-    const { data } = await db.from("instance_versions").select("id").eq("instance_code", code).eq("version", version).maybeSingle();
+    const { data } = await db.from("instance_versions").select("id").eq("instance_code", code).eq("version", version).eq("variant", variant).maybeSingle();
     versionExists = !!data;
+  }
+  // La variante optimizada acompaña a una versión común que ya existe
+  if (version && variant === "optimizada") {
+    const { data: base } = await db.from("instance_versions").select("channel").eq("instance_code", code).eq("version", version).eq("variant", "normal").maybeSingle();
+    if (!base) return json({ error: `Primero sube la versión ${version} común` }, 400);
+    // Si no, los jugadores verían solo la optimizada de una versión que aún está en pruebas
+    if (base.channel === "testing" && !testing) return json({ error: `La versión ${version} común sigue en testing: sube la optimizada como testing, o publica antes la común` }, 400);
   }
   if (b.check) return json({
     exists: !!inst, name: inst?.name ?? null, versionExists,
@@ -55,7 +65,9 @@ Deno.serve(async (req) => {
     loader_version: loaderVersion || inst?.loader_version || null,
     instance_code: code,
     version,
-    channel: version.startsWith("testing ") ? "testing" : "stable",
+    variant,
+    channel: testing ? "testing" : "stable",
+    release_tag: typeof b.releaseTag === "string" && /^inst-\d+-[\w.-]{1,60}$/.test(b.releaseTag) ? b.releaseTag : `inst-${code}-${raw.replace(/\s+/g, "-")}`,
     github_asset_id: b.assetId,
     changelog_asset_id: b.changelogAssetId ? Number(b.changelogAssetId) : null,   // opcional
     sha256: b.sha256,
@@ -65,5 +77,6 @@ Deno.serve(async (req) => {
   });
   if (error) return json({ error: error.message }, 500);
 
+  await audit(u, "publicar versión", `${code} ${version}`);
   return json({ created: !inst, name: inst?.name ?? name });
 });

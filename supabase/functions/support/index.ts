@@ -41,9 +41,27 @@ Deno.serve(async (req) => {
     return json({ ok: true });
   }
 
+  // Mensajes propios y sus respuestas
+  if (b.action === "mine") {
+    const { data, error } = await db.from("support_messages").select("id,type,message,created_at,reply,replied_by,replied_at")
+      .eq("user_id", u.id).order("id", { ascending: false }).limit(20);
+    if (error) return json({ error: error.message }, 500);
+    await db.from("support_messages").update({ reply_seen_at: new Date().toISOString() }).eq("user_id", u.id).not("reply", "is", null).is("reply_seen_at", null);
+    return json({ messages: data ?? [] });
+  }
+
   if (u.role !== "moderator") return json({ error: "Solo moderadores" }, 403);
 
   switch (b.action) {
+    case "reply": {
+      const reply = String(b.reply ?? "").trim();
+      if (reply.length < 2 || reply.length > MAX_LEN) return json({ error: `Escribe una respuesta (máximo ${MAX_LEN} caracteres).` }, 400);
+      const now = new Date().toISOString();
+      const { data, error } = await db.from("support_messages").update({ reply, replied_by: u.username, replied_at: now, reply_seen_at: null }).eq("id", Number(b.id)).select("id");
+      if (error) return json({ error: error.message }, 500);
+      if (!data?.length) return json({ error: "Ese mensaje ya no existe" }, 404);
+      return json({ ok: true });
+    }
     case "log": {
       const { data, error } = await db.from("support_messages").select("log").eq("id", Number(b.id)).maybeSingle();
       if (error) return json({ error: error.message }, 500);
@@ -55,12 +73,14 @@ Deno.serve(async (req) => {
       return json({ count: count ?? 0 });
     }
     case "list": {
-      const { data, error } = await db.from("support_messages")
-        .select("id,username,role,type,type_detail,message,has_log,created_at,read_at,read_by_name,users(role)")
-        .order("created_at", { ascending: false }).limit(200);
+      let q = db.from("support_messages")
+        .select("id,username,role,type,type_detail,message,has_log,reply,replied_by,created_at,read_at,read_by_name,users(role)")
+        .order("id", { ascending: false }).limit(101);
+      if (Number.isInteger(b.before)) q = q.lt("id", b.before);
+      const { data, error } = await q;
       if (error) return json({ error: error.message }, 500);
       // El rol que se muestra es el actual de la cuenta; si la cuenta ya no existe, el que tenía al enviar el mensaje.
-      return json({ messages: (data ?? []).map(({ users, ...m }: any) => ({ ...m, role: users?.role ?? m.role })) });
+      return json({ more: (data ?? []).length > 100, messages: (data ?? []).slice(0, 100).map(({ users, ...m }: any) => ({ ...m, role: users?.role ?? m.role })) });
     }
     case "markRead": {
       let q = db.from("support_messages").update({ read_at: new Date().toISOString(), read_by_name: u.username }).is("read_at", null);

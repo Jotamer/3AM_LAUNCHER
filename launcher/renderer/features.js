@@ -1,7 +1,3 @@
-// Reparación, versiones instaladas, confirmaciones, novedades y actualización del launcher.
-// Se carga antes que renderer.js; sus funciones se llaman cuando la interfaz ya está lista.
-
-// ---- Solucionador de problemas
 function offerRepair(i, versionId) {
   const d = openDialog(`<h3>Error al iniciar Minecraft</h3>
     <p>Se detectó un error al inicializar Minecraft. Puede haber archivos vacíos o a medio descargar.</p>
@@ -32,33 +28,6 @@ async function openRepair(i, versionId) {
 }
 L.onRepairStatus((s) => { if ($("#rp-bar")) progress({ bar: "#rp-bar", fill: "#rp-fill", txt: "#rp-msg" }, s); });
 
-// ---- Versiones instaladas
-async function openInstalls(i) {
-  const rows = installsOf(i).map((x) => `<div class="vrow"><span><b>${esc(x.version)}</b><small>Carpeta ${esc(x.folder)} · <em data-size="${esc(x.folder)}">calculando…</em></small></span>
-    <button class="ghost" data-k="open" data-f="${esc(x.folder)}">Abrir</button><button class="ghost del" data-k="del" data-f="${esc(x.folder)}">Eliminar</button></div>`).join("");
-  const d = openDialog(`<h3>Versiones instaladas</h3><p class="muted">${esc(i.name)}</p>${rows || '<p>No hay versiones instaladas.</p>'}<div class="btns"><button class="play neutral" data-k="data">Mis datos</button><button class="play" data-k="close">Cerrar</button></div>`);
-  d.classList.add("wide");
-  d.onclick = async (e) => {
-    e.stopPropagation();
-    const b = e.target.closest("button[data-k]"); if (!b) return;
-    const k = b.dataset.k, folder = b.dataset.f;
-    if (k === "close") return closeDialog("cancel");
-    if (k === "data") { const r = await L.openFolder({ code: i.code, folder: "persistent_data" }); return r.ok ? null : toast("Aún no hay datos guardados: juega una vez."); }
-    if (k === "open") { const r = await L.openFolder({ code: i.code, folder }); return r.ok ? null : toast(r.error); }
-    const x = installsOf(i).find((y) => y.folder === folder);
-    const a = await ask({ title: "Eliminar version", text: `¿Eliminar la versión ${x.version} de tu equipo?`, detail: "Se borran sus mods, capturas y configuración. Tus mundos y opciones se guardan en persistent_data.",
-      buttons: [{ key: "del", label: "ELIMINAR", cls: "danger" }, { key: "cancel", label: "CANCELAR", cls: "neutral" }], focus: "cancel" });
-    if (a !== "del") return;
-    const r = await L.deleteInstall({ code: i.code, folder });
-    if (!r.ok) return toast(r.error);
-    delete picked[i.code];
-    await refresh(); renderDetail(); toast(`Versión ${x.version} eliminada.`);
-  };
-  const r = await L.installSizes({ code: i.code });
-  d.querySelectorAll("[data-size]").forEach((el) => { el.textContent = `${Math.round((r.sizes[el.dataset.size] || 0) / 1048576)} MB`; });
-}
-
-// ---- Borrar una instancia completa: hay que escribir su nombre
 function confirmName(name) {
   const d = openDialog(`<h3>Borrar instancia</h3><p>Se borrarán todas sus versiones. Para confirmar, escribe el nombre: <b id="cn-name"></b></p>
     <input id="cn-in" class="px-in" type="text" autocomplete="off">
@@ -76,7 +45,6 @@ async function copyMessageLog(id) {
   try { await navigator.clipboard.writeText(r.log); toast("Registro copiado."); } catch { toast("No se pudo copiar."); }
 }
 
-// ---- Datos del jugador al cerrar el juego
 async function afterSession(data) {
   if (data.error) return toast("No se pudieron guardar tus mundos y opciones: " + data.error);
   if (data.skipped?.length) toast(`"${data.skipped.join(", ")}" no se copió a persistent_data: hay una copia de una versión más nueva.`);
@@ -88,7 +56,6 @@ async function afterSession(data) {
   toast(r.ok ? "Opciones guardadas." : r.error);
 }
 
-// ---- Instancias que se borraron del servidor: se apartan, no se eliminan
 let trashOpen = false;
 async function noticeTrash(list) {
   if (!list?.length || trashOpen || !$("#overlay").hidden) return;
@@ -102,7 +69,6 @@ async function noticeTrash(list) {
   trashOpen = false;
 }
 
-// ---- Novedades y actualización del launcher
 async function showNews() {
   const text = await L.news();
   if (!text) return;
@@ -113,17 +79,16 @@ async function showNews() {
   await L.newsSeen();
 }
 
-// Archivos soltados fuera de las zonas de subida: se ignoran
+
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => e.preventDefault());
 
+
 let updateShown = false;
 async function offerUpdate(version) {
-  // Espera a que no haya otro diálogo, para no pisarlo
   if (!$("#overlay").hidden) return setTimeout(() => offerUpdate(version), 1500);
   const a = await ask({ title: "Actualizacion disponible", text: `Hay una nueva versión del launcher (${version}).`, detail: "Se descarga, se instala y el launcher se vuelve a abrir solo.",
     buttons: [{ key: "later", label: "MAS TARDE", cls: "neutral" }, { key: "go", label: "ACTUALIZAR" }], focus: "go" });
-  // Si otro diálogo lo reemplazó (por ejemplo, las novedades al entrar), se vuelve a ofrecer después
   if (a !== "go") return a !== "later" && !$("#overlay").hidden ? offerUpdate(version) : null;
   openDialog(`<h3>Actualizando el launcher</h3><div class="bar indet" id="up-bar"><i id="up-fill"></i></div><p id="up-msg" class="smsg">Descargando…</p>`);
   dlgLocked = true;
@@ -135,5 +100,68 @@ L.onUpdate((u) => {
   else if (u.state === "downloading" && $("#up-bar")) progress({ bar: "#up-bar", fill: "#up-fill", txt: "#up-msg" }, { msg: "Descargando actualización", pct: u.pct });
   else if (u.state === "error" && $("#up-bar")) { dlgLocked = false; closeDialog("cancel"); toast("No se pudo actualizar: " + u.error); }
 });
-// Se busca al abrir, también en la pantalla de acceso: si algo rompe el inicio de sesión, la corrección igual llega
 L.checkUpdate();
+
+function offerCrash(i, file) {
+  const d = openDialog(`<h3>Minecraft se cerró con un error</h3><p>Se generó un informe en ${esc(i.name)}.</p><p class="muted" id="cr-file"></p>
+    <textarea id="cr-note" class="px-in" rows="3" maxlength="700" placeholder="¿Qué estabas haciendo? (opcional)"></textarea>
+    <p class="muted">Al enviarlo se adjuntan el informe y los registros, sin tokens ni tu carpeta personal.</p><p id="cr-msg" class="smsg"></p>
+    <div class="btns"><button class="play neutral" data-k="close">Cerrar</button><button class="play neutral" data-k="open">Ver informe</button><button id="cr-send" class="play" data-k="send">Enviar reporte</button></div>`);
+  $("#cr-file").textContent = file;
+  d.onclick = async (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("button[data-k]"); if (!b || b.disabled) return;
+    if (b.dataset.k === "close") return closeDialog("cancel");
+    if (b.dataset.k === "open") { const r = await L.openCrash(); return r.ok ? null : toast(r.error); }
+    b.disabled = true; say("#cr-msg", "Enviando…");
+    const r = await L.sendCrash({ note: $("#cr-note").value });
+    if (!r.ok) { b.disabled = false; return say("#cr-msg", r.error, true); }
+    closeDialog("done"); toast("Reporte enviado. Gracias.");
+  };
+}
+
+let missingSeen = false;
+async function noticeMissingDir(dir) {
+  if (!dir) { missingSeen = false; return; }
+  if (missingSeen || !$("#overlay").hidden) return;
+  missingSeen = true;
+  const a = await ask({ title: "No se encuentra la carpeta", text: `No se puede acceder a ${dir}.`, detail: "Si está en un disco externo, conéctalo y pulsa Reintentar. No hace falta volver a descargar nada.", stack: true,
+    buttons: [{ key: "retry", label: "REINTENTAR" }, { key: "default", label: "USAR LA CARPETA PREDETERMINADA", cls: "neutral" }, { key: "close", label: "CERRAR", cls: "neutral" }], focus: "retry" });
+  if (a === "default") await L.useDefaultDir();
+  if (a === "retry") missingSeen = false;
+  if (a === "retry" || a === "default") refresh();
+}
+
+function forcePassword() {
+  const d = openDialog(`<h3>Cambia tu contraseña</h3><p>Estás usando una contraseña temporal. Elige una nueva para continuar.</p>
+    <input id="fp-cur" class="px-in" type="password" placeholder="Contraseña temporal" autocomplete="off">
+    <input id="fp-new" class="px-in" type="password" placeholder="Nueva contraseña (mínimo 8)" maxlength="72" autocomplete="off">
+    <input id="fp-two" class="px-in" type="password" placeholder="Repite la nueva contraseña" maxlength="72" autocomplete="off">
+    <p id="fp-msg" class="smsg"></p><div class="btns"><button class="play neutral" data-k="logout">Cerrar sesión</button><button class="play" data-k="ok">Cambiar</button></div>`);
+  dlgLocked = true;
+  return new Promise((resolve) => {
+    const done = (ok) => { dlgLocked = false; closeDialog("done"); resolve(ok); };
+    d.onclick = async (e) => {
+      e.stopPropagation();
+      const k = e.target.closest("button[data-k]")?.dataset.k;
+      if (k === "logout") { done(false); return toLogin(); }
+      if (k !== "ok") return;
+      const current = $("#fp-cur").value, newPassword = $("#fp-new").value;
+      if (newPassword.length < 8) return say("#fp-msg", "La nueva contraseña debe tener al menos 8 caracteres.", true);
+      if (newPassword !== $("#fp-two").value) return say("#fp-msg", "Las contraseñas nuevas no coinciden.", true);
+      const r = await L.users({ action: "changePassword", current, newPassword });
+      if (!r.ok) return say("#fp-msg", r.error, true);
+      me.mustChange = false; done(true); toast("Contraseña actualizada.");
+    };
+    $("#fp-cur").focus();
+  });
+}
+
+function askDiscord(name, current) {
+  const d = openDialog(`<h3>Discord de la cuenta</h3><p id="dc-who"></p><input id="dc-in" class="px-in" type="text" maxlength="37" placeholder="usuario de Discord">
+    <div class="btns"><button class="play neutral" data-k="cancel">Cancelar</button><button class="play" data-k="ok">Guardar</button></div>`);
+  $("#dc-who").textContent = name;
+  $("#dc-in").value = current || "";
+  d.onclick = (e) => { e.stopPropagation(); const k = e.target.closest("button[data-k]")?.dataset.k; if (k) closeDialog(k === "ok" ? "ok:" + $("#dc-in").value.trim() : "cancel"); };
+  return new Promise((res) => (dlgDone = (v) => res(String(v).startsWith("ok:") ? v.slice(3) : null)));
+}

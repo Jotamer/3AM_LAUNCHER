@@ -137,4 +137,4 @@ function keepOptions(code, dir) {
   }
 }
 
-module.exports = { dataDir, listWorlds, harvest, apply, startSession, endSession, keepOptions };
+module.exports = { dataDir, readOptions, mergeOptions, listWorlds, harvest, apply, startSession, endSession, keepOptions };

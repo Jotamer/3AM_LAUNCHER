@@ -42,3 +42,26 @@ test("una instancia retirada se aparta en vez de borrarse", () => {
   const moved = game.removeInstance(4);
   assert.ok(has(root, "data", "instances", "_eliminadas", moved.folder, "latest", "mods", "a.jar"));
 });
+
+test("corregir una versión no pisa las opciones, servidores ni mundos del jugador", async (t) => {
+  const zip = new AdmZip();
+  for (const [n, v] of [["mods/a.jar", "1"], ["options.txt", "fov:0.0\nnueva:1\n"], ["servers.dat", "modpack"], ["saves/demo/level.dat", "modpack"]]) zip.addFile(n, Buffer.from(v));
+  const body = zip.toBuffer();
+  const server = http.createServer((req, res) => { res.setHeader("content-length", body.length); res.end(req.method === "HEAD" ? undefined : body); }).listen(0);
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/m.zip`;
+  const install = (keepMine) => game.installInstance(6, { url }, () => {}, { folder: "latest", keepMine, meta: { versionId: 1, version: "1.0.0" } });
+  const latest = path.join(installs.codeDir(6), "latest");
+  const read = (f) => fs.readFileSync(path.join(latest, f), "utf8");
+
+  await install();
+  for (const keepMine of [true, false]) {
+    write(path.join(latest, "options.txt"), "fov:0.9\n");
+    write(path.join(latest, "servers.dat"), "mio");
+    write(path.join(latest, "saves", "demo", "level.dat"), "progreso");
+    await install(keepMine);
+    assert.match(read("options.txt"), /fov:0\.9[\s\S]*nueva:1/);
+    assert.strictEqual(read("servers.dat"), "mio");
+    assert.strictEqual(read("saves/demo/level.dat"), "progreso");
+  }
+});

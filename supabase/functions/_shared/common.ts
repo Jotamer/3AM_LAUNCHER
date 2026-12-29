@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
 import { create, getNumericDate, verify } from "https://deno.land/x/djwt@v3.0.2/mod.ts";
 
 export const db = createClient(
@@ -19,6 +19,21 @@ export const json = (data: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+// IP de la conexión: primero la que pone la red de Supabase; x-forwarded-for puede venir del cliente
+export const clientIp = (req: Request) =>
+  req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+
+export async function sha256(s: string) {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Deja constancia de las acciones de moderación. Si falla, la acción ya hecha no se deshace.
+export async function audit(u: { id: number; username: string }, action: string, target: string) {
+  const { error } = await db.from("audit_log").insert({ actor_id: u.id, actor: u.username, action, target });
+  if (error) console.error("audit_log:", error.message);
+}
 
 // tv = users.token_version: al subirlo, todas las sesiones anteriores de esa cuenta dejan de servir
 export const signSession = (id: number, tv = 0) =>

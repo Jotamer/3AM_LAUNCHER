@@ -9,6 +9,11 @@
     headset: [22, 20, "M5 0h12v1h-12zM3 1h2v1h-2zM17 1h2v1h-2zM2 2h2v1h-2zM18 2h2v1h-2zM1 3h2v1h-2zM19 3h2v1h-2zM1 4h2v1h-2zM19 4h2v1h-2zM1 5h2v1h-2zM19 5h2v1h-2zM1 6h2v1h-2zM19 6h2v1h-2zM1 7h2v1h-2zM19 7h2v1h-2zM1 8h2v1h-2zM19 8h2v1h-2zM0 9h6v1h-6zM16 9h6v1h-6zM0 10h6v1h-6zM16 10h6v1h-6zM0 11h6v1h-6zM16 11h6v1h-6zM0 12h6v1h-6zM16 12h6v1h-6zM0 13h6v1h-6zM16 13h6v1h-6zM0 14h6v1h-6zM16 14h6v1h-6zM0 15h6v1h-6zM16 15h6v1h-6zM0 16h6v1h-6zM16 16h6v1h-6zM18 17h2v1h-2zM18 18h2v1h-2zM10 19h10v1h-10z"],
     arrow: [10, 8, "M3 0h1v1h-1zM2 1h2v1h-2zM1 2h3v1h-3zM0 3h10v1h-10zM0 4h10v1h-10zM1 5h3v1h-3zM2 6h2v1h-2zM3 7h1v1h-1z"],
   };
+  ICONS.download = [16, 16, "M6 0h4v7h3v1h-1v1h-1v1h-1v1h-1v1H7v-1H6v-1H5V9H4V8H3V7h3zM0 11h2v3h12v-3h2v5H0z"];
+  // Insignias de rol
+  ICONS.rol_moderator = [11, 12, "M0 0h11v1h-11zM0 1h11v1h-11zM0 2h5v1h-5zM6 2h5v1h-5zM0 3h4v1h-4zM7 3h4v1h-4zM0 4h2v1h-2zM9 4h2v1h-2zM0 5h3v1h-3zM8 5h3v1h-3zM0 6h3v1h-3zM5 6h1v1h-1zM8 6h3v1h-3zM1 7h2v1h-2zM4 7h3v1h-3zM8 7h2v1h-2zM1 8h9v1h-9zM2 9h7v1h-7zM3 10h5v1h-5zM5 11h1v1h-1z"];
+  ICONS.rol_beta = [11, 12, "M3 0h5v1h-5zM4 1h1v1h-1zM6 1h1v1h-1zM4 2h1v1h-1zM6 2h1v1h-1zM4 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM7 4h1v1h-1zM3 5h1v1h-1zM7 5h1v1h-1zM2 6h1v1h-1zM8 6h1v1h-1zM2 7h7v1h-7zM1 8h9v1h-9zM1 9h9v1h-9zM0 10h11v1h-11z"];
+  ICONS.rol_player = [11, 12, "M4 0h3v1h-3zM3 1h5v1h-5zM3 2h5v1h-5zM3 3h5v1h-5zM4 4h3v1h-3zM2 6h7v1h-7zM1 7h9v1h-9zM0 8h11v1h-11zM0 9h11v1h-11zM0 10h11v1h-11z"];
   const svg = (name) => {
     const [w, h, d] = ICONS[name];
     return `<svg class="pxi pxi-${name}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;

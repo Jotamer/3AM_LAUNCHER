@@ -1,4 +1,4 @@
-import { db, json, requireUser } from "../_shared/common.ts";
+import { audit, db, json, requireUser } from "../_shared/common.ts";
 
 const LOADER_VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
 
@@ -21,10 +21,11 @@ Deno.serve(async (req) => {
   if (!inst) return json({ error: "La instancia no existe" }, 404);
 
   if (b.action === "deleteInstance") {
-    const { data: versions } = await db.from("instance_versions").select("version,github_asset_id").eq("instance_code", code);
+    const { data: versions } = await db.from("instance_versions").select("version,github_asset_id,release_tag").eq("instance_code", code);
     const { error } = await db.from("instances").delete().eq("code", code); // borra también sus versiones (cascade)
     if (error) return json({ error: error.message }, 500);
-    return json({ ok: true, name: inst.name, versions: (versions ?? []).map((v: any) => ({ version: v.version, assetId: v.github_asset_id })) });
+    await audit(u, "borrar instancia", `${code} ${inst.name}`);
+    return json({ ok: true, name: inst.name, versions: (versions ?? []).map((v: any) => ({ version: v.version, assetId: v.github_asset_id, releaseTag: v.release_tag })) });
   }
 
   const versionId = Number(b.versionId);
@@ -41,10 +42,22 @@ Deno.serve(async (req) => {
       await db.from("instances").delete().eq("code", code);
       instanceDeleted = true;
     }
-    return json({ ok: true, version: v.version, assetId: v.github_asset_id, instanceDeleted });
+    await audit(u, "borrar versión", `${code} ${inst.name} ${v.version}`);
+    return json({ ok: true, version: v.version, assetId: v.github_asset_id, releaseTag: v.release_tag, instanceDeleted });
+  }
+
+  // Testing -> pública, sin volver a subir (también su variante)
+  if (b.action === "promote") {
+    const { data, error } = await db.from("instance_versions").update({ channel: "stable", updated_at: new Date().toISOString() })
+      .eq("instance_code", code).eq("version", v.version).eq("channel", "testing").select("id");
+    if (error) return json({ error: error.message }, 500);
+    if (!data?.length) return json({ error: "Esa versión ya es pública" }, 409);
+    await audit(u, "promover a pública", `${code} ${inst.name} ${v.version}`);
+    return json({ ok: true });
   }
 
   if (b.action === "modify") {
+    await audit(u, "modificar (intento)", `${code} ${inst.name} ${v.version}`);
     const patch: Record<string, unknown> = {};
     // El nombre es de la instancia completa, no de una versión
     const name = typeof b.name === "string" ? b.name.trim().slice(0, 60) : "";
@@ -63,9 +76,18 @@ Deno.serve(async (req) => {
     }
     // El registro de cambios se puede agregar o reemplazar sin tocar el .zip (no obliga a los jugadores a reinstalar).
     if (b.changelogAssetId) patch.changelog_asset_id = Number(b.changelogAssetId);
-    if (!Object.keys(patch).length && !name) return json({ error: "No hay cambios que guardar" }, 400);
-    if (name) {
-      const { error } = await db.from("instances").update({ name }).eq("code", code);
+    // Nombre y dirección del servidor son de la instancia completa. Dirección vacía = quitarla.
+    const instancePatch: Record<string, unknown> = {};
+    if (name) instancePatch.name = name;
+    if (typeof b.serverAddress === "string") {
+      const address = b.serverAddress.trim();
+      if (address && !/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(address)) return json({ error: "Dirección del servidor inválida (ejemplo: play.ejemplo.com:25565)" }, 400);
+      instancePatch.server_address = address || null;
+    }
+    const instanceChanged = Object.keys(instancePatch).length > 0;
+    if (!Object.keys(patch).length && !instanceChanged) return json({ error: "No hay cambios que guardar" }, 400);
+    if (instanceChanged) {
+      const { error } = await db.from("instances").update(instancePatch).eq("code", code);
       if (error) return json({ error: error.message }, 500);
     }
     if (!Object.keys(patch).length) return json({ ok: true, version: v.version, oldAssetId: null, oldChangelogAssetId: null, replaced: false });

@@ -13,7 +13,7 @@
 
   <!-- Pantalla de carga -->
   <div id="splash" role="status" aria-live="polite">
-    <img data-logo alt="3AM Studios">
+    <img data-logo decoding="sync" alt="3AM Studios">
     <p>Inicializando 3AM Studios launcher</p>
     <div class="bar"><i id="splash-fill"></i></div>
   </div>
@@ -71,6 +71,7 @@
       <nav class="side-nav">
         <button id="nav-home" class="nav-btn" type="button">INICIO</button>
         <button id="nav-inst" class="nav-btn" type="button">INSTANCIAS</button>
+        <button id="nav-changes" class="nav-btn" type="button">CAMBIOS</button>
       </nav>
       <div class="side-foot">
         <button id="nav-support" class="nav-btn" type="button">
@@ -105,7 +106,17 @@
             </div>
           </section>
         </div>
+        <section id="home-news" class="home-news" hidden>
+          <div class="hn-head"><p id="hn-title" class="px-h2"></p><button id="hn-open" class="play sm" type="button">VER EN CAMBIOS</button></div>
+          <div id="hn-body" class="md" tabindex="0"></div>
+        </section>
       </div>
+    </main>
+
+    <!-- CAMBIOS DEL LAUNCHER -->
+    <main id="view-changes" class="page" hidden>
+      <div class="page-head"><h2 class="px-h">CAMBIOS</h2></div>
+      <div class="page-body"><p id="changes-note" class="smsg"></p><div id="changes-list"></div></div>
     </main>
 
     <!-- INSTANCIAS (selección) -->
@@ -158,6 +169,7 @@
           <!-- Botón de envío a la DERECHA -->
           <div class="sp-row-bottom">
             <button id="sp-send" class="play" type="button">ENVIAR MENSAJE</button>
+            <button id="sp-mine" class="play neutral" type="button">MIS MENSAJES</button>
           </div>
           <p id="sp-msg" class="smsg"></p>
         </div>
@@ -251,7 +263,11 @@
             </div>
             <div id="row-lv" class="srow"><label class="sl">Versión del loader :</label><div class="sc"><div class="selwrap"><select id="f-lv" class="px-in"></select><i data-icon="chev"></i></div></div></div>
             <p id="loader-hint" class="smsg pad"></p>
-            <div class="srow"><label class="sl">Versión :</label><div class="sc"><input id="f-ver" class="px-in" type="text" placeholder="1.1.1 o testing 1.1.1"></div></div>
+            <div class="srow"><label class="sl">Versión :</label><div class="sc"><input id="f-ver" class="px-in" type="text" placeholder="1.1.1"></div></div>
+            <div class="srow"><label class="sl">Tipo de versión :</label><div class="sc toggles">
+              <button id="f-opt" type="button" class="play neutral sm toggle" aria-pressed="false">VARIANTE OPTIMIZADA</button>
+              <button id="f-test" type="button" class="play neutral sm toggle" aria-pressed="false">VERSION TESTING</button>
+              <p class="smsg">Sin marcar: versión común y pública. La optimizada acompaña a una versión común que ya esté subida.</p></div></div>
             <div class="srow">
               <label class="sl">Archivo .zip :</label>
               <div class="sc"><div id="drop" class="drop"><p id="drop-txt">Arrastra aquí el archivo .zip de la instancia</p><button id="btn-pick" class="play neutral sm" type="button">ELEGIR ARCHIVO</button></div></div>
@@ -309,6 +325,31 @@
             <p id="pf-msg" class="smsg"></p>
           </section>
         </div>
+
+        <!-- Insignias (solo moderadores) -->
+        <section id="badge-admin" class="pcols" hidden>
+          <div class="pcol">
+            <p class="px-h2">CREAR INSIGNIA:</p>
+            <button id="bd-pick" class="btn-upload" type="button"><span>Subir imagen</span></button>
+            <img id="bd-preview" class="badge-preview" alt="Vista previa de la insignia" hidden>
+            <p class="smsg">PNG o JPG de hasta 5 MB. Se recorta al centro.</p>
+            <label class="sl" for="bd-name">Nombre de la insignia</label>
+            <input id="bd-name" class="px-in" type="text" maxlength="40" autocomplete="off">
+            <label class="sl" for="bd-desc">Descripción</label>
+            <input id="bd-desc" class="px-in" type="text" maxlength="50" autocomplete="off">
+            <p id="bd-count" class="smsg right">0 / 50</p>
+            <label class="sl" for="bd-type">Tipo de insignia</label>
+            <div class="selwrap"><select id="bd-type" class="px-in"><option value="played_event">Jugó X evento</option><option value="won_event">Ganó X evento</option><option value="hosted_event">Colaboró/Hosteó X evento</option></select><i data-icon="chev"></i></div>
+            <label class="sl" for="bd-event">Evento (instancia)</label>
+            <div class="selwrap"><select id="bd-event" class="px-in"></select><i data-icon="chev"></i></div>
+            <button id="bd-create" class="play" type="button">CREAR INSIGNIA</button>
+            <p id="bd-msg" class="smsg"></p>
+          </div>
+          <div class="pcol">
+            <p class="px-h2">INSIGNIAS CREADAS:</p>
+            <div id="bd-list"></div>
+          </div>
+        </section>
       </div>
     </main>
 
@@ -345,6 +386,7 @@
           <section class="sbox">
             <h3 class="sbox-t">MODIFICAR INSTANCIA</h3>
             <div class="srow"><label class="sl">Nombre de instancia :</label><div class="sc"><input id="e-name" class="px-in" type="text" maxlength="60"></div></div>
+            <div class="srow"><label class="sl">Dirección del servidor :</label><div class="sc"><input id="e-server" class="px-in" type="text" maxlength="260" placeholder="play.ejemplo.com:25565"><p class="smsg">Opcional. Muestra el botón "Entrar al servidor" a los jugadores. Déjalo vacío para quitarlo.</p></div></div>
             <div class="srow">
               <label class="sl">Código de instancia :</label>
               <div class="sc"><div class="selwrap"><select id="e-code" class="px-in"></select><i data-icon="chev"></i></div></div>
@@ -373,6 +415,7 @@
               <div class="sc wide">
                 <div class="sbtns mid">
                   <button id="btn-mod" class="play sm" type="button">MODIFICAR INSTANCIA</button>
+                  <button id="e-promote" class="play neutral sm" type="button" hidden>PUBLICAR PARA TODOS</button>
                 </div>
                 <div class="bar" id="a-bar-e" hidden><i id="a-fill-e"></i></div>
                 <p id="e-msg" class="smsg"></p>
@@ -384,15 +427,13 @@
       </div>
     </main>
 
-  <div class="px-version">3AM Studios Launcher<br>Versión <span id="app-ver">1.3.1</span></div>
+  <div class="px-version">3AM Studios Launcher<br>Versión <span id="app-ver">1.3.2</span></div>
   </section>
 
   <div id="overlay" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
   <div id="tip" hidden></div>
   <div id="toast" hidden></div>
-  <script src="icons.js"></script>
-  <script src="markdown.js"></script>
-  <script src="features.js"></script>
-  <script src="renderer.js"></script>
+  <!-- El resto de la interfaz lo carga boot.js cuando la pantalla de carga ya se ve -->
+  <script src="boot.js"></script>
 </body>
 </html>

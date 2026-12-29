@@ -1,6 +1,5 @@
 // CONFIGURACION Y DEPENDENCIAS
-let RPC = null;
-try { RPC = require("discord-rpc"); } catch {}
+let RPC = null;   // discord-rpc se carga en start(), con la pantalla de carga ya visible
 
 const LARGE_IMAGE = "logo";   
 let clientId = "", client = null, ready = false, stopped = true, retry = null;
@@ -42,6 +41,7 @@ function set(a) { activity = a; push(); }
 module.exports = {
   start(id) {
     clientId = String(id || "").trim(); stopped = false;
+    try { RPC = require("discord-rpc"); } catch {}
     if (!RPC || !clientId) return;
     this.menu(); connect();
   },
