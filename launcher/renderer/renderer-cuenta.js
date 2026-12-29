@@ -52,13 +52,50 @@ async function confirmDir(cur, target) {
 function renderProfile() {
   $("#ac-name").textContent = me.name;
   $("#ac-role").innerHTML = roleHtml(me.role);
-  renderBadgeAdmin();
-  $("#btn-modtools").hidden = me.role !== "moderator";
   $("#pf-pfp").innerHTML = pfpHtml(me, "s80");
   $("#p-cur").value = ""; $("#p-new").value = ""; say("#p-msg", ""); say("#pf-msg", "");
   pfFile = null; 
   $("#pf-pick span").textContent = "Subir imagen";
+  renderDiscord();
 }
+
+// VINCULAR CON DISCORD
+async function renderDiscord() {
+  const id = me.id;
+  $("#dc-code").hidden = true; say("#dc-msg", "");
+  for (const b of ["#dc-link", "#dc-check", "#dc-unlink"]) $(b).hidden = true;
+  say("#dc-state", "Comprobando…");
+  const r = await L.users({ action: "discordStatus" });
+  if (!me || me.id !== id) return;   // se cambió de cuenta mientras respondía
+  if (!r.ok) return say("#dc-state", "No se pudo comprobar la vinculación: " + r.error, true);
+  say("#dc-state", r.linked ? `Vinculado con ${r.discord || "tu cuenta de Discord"}.` : "Vincula tu Discord para recuperar tu contraseña y usar los comandos del bot.");
+  $("#dc-link").hidden = r.linked;
+  $("#dc-unlink").hidden = !r.linked;
+  return r.linked;
+}
+
+$("#dc-link").onclick = async () => {
+  $("#dc-link").disabled = true;
+  const r = await L.users({ action: "discordCode" });
+  $("#dc-link").disabled = false;
+  if (!r.ok) return say("#dc-msg", r.error, true);
+  $("#dc-code").textContent = `/vincular codigo:${r.code}`; $("#dc-code").hidden = false;
+  $("#dc-check").hidden = false;
+  say("#dc-msg", `Escribe este comando en Discord antes de ${r.minutes} minutos.`);
+};
+
+$("#dc-check").onclick = async () => {
+  const code = $("#dc-code").textContent;
+  if (await renderDiscord()) return toast("Discord vinculado.");
+  $("#dc-code").textContent = code; $("#dc-code").hidden = false; $("#dc-check").hidden = false;
+  say("#dc-msg", "Todavía no está vinculado.");
+};
+
+$("#dc-unlink").onclick = async () => {
+  const r = await L.users({ action: "discordUnlink" });
+  if (!r.ok) return say("#dc-msg", r.error, true);
+  renderDiscord();
+};
 
 async function changeAccount(user) {
   clearInterval(poll); snap = null; sel = null; edit = null; picked = {}; busy = false;
@@ -123,24 +160,59 @@ function openAddAccount(username, note) {
 }
 
 $("#btn-switch").onclick = () => openSwitcher();
-$("#btn-modtools").onclick = () => { showView("manage"); say("#u-msg", ""); loadUsers(); };
-$("#btn-back-acc").onclick = () => goto("profile");
 const rnd = () => {
   const a = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   return [...crypto.getRandomValues(new Uint8Array(12))].map((x) => a[x % a.length]).join("");
 };
 $("#btn-gen").onclick = () => { $("#u-pass").value = rnd(); };
 
+// MODERACION: subir instancias, cuentas e insignias en pestañas
+let modTab = "upload";
+function showModTab(k) {
+  modTab = k;
+  for (const b of $("#mod-tabs").children) {
+    const on = b.dataset.mtab === k;
+    b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+    $("#mp-" + b.dataset.mtab).hidden = !on;
+  }
+  $("#view-mod .page-body").scrollTop = 0;
+}
+
+async function openModPage() {
+  if (!me || me.role !== "moderator") return goto("home");
+  showModTab(modTab);
+  say("#u-msg", ""); loadUsers(); renderBadgeAdmin(); fillUploadPick($("#f-pick").value);
+  $("#gh-box").hidden = await L.hasToken();
+  loadLoaders();
+}
+
+$("#mod-tabs").onclick = (e) => { const b = e.target.closest("[data-mtab]"); if (b) showModTab(b.dataset.mtab); };
+$("#mod-tabs").onkeydown = (e) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const tabs = [...$("#mod-tabs").children], next = tabs[(tabs.findIndex((b) => b.dataset.mtab === modTab) + step + tabs.length) % tabs.length];
+  showModTab(next.dataset.mtab); next.focus();
+};
+
 // ADMINISTRACION DE CUENTAS
 async function loadUsers() {
   const r = await L.users({ action: "list" });
   if (!r.ok) return r.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : say("#u-msg", r.error, true);
-  $("#u-list").innerHTML = r.users.map((u) => `<div class="urow"><p class="uhead"><b>${esc(u.username)}</b><small class="muted">${roleHtml(u.role)}${u.active ? "" : ", desactivada"}</small></p>
+  // Moderadores, beta testers y jugadores; dentro de cada rol, por nombre
+  const rank = { moderator: 0, beta: 1 };
+  r.users.sort((a, b) => (rank[a.role] ?? 2) - (rank[b.role] ?? 2) || a.username.localeCompare(b.username, "es", { sensitivity: "base" }));
+  $("#u-list").innerHTML = r.users.map((u) => {
+    const who = `data-id="${u.id}" data-n="${esc(u.username)}"`, mod = u.role === "moderator";
+    return `<div class="urow"><p class="uhead"><b>${esc(u.username)}</b><small class="muted">${roleHtml(u.role)}${u.active ? "" : ", desactivada"}</small></p>
     <div class="uacts">
-    ${u.role !== "moderator" ? `<button class="ghost" data-a="reset" data-id="${u.id}" data-n="${esc(u.username)}">Nueva contraseña</button>` : ""}
-    <span class="selwrap rs"><select class="rolesel px-in" data-id="${u.id}" data-r="${u.role}" aria-label="Rol de ${esc(u.username)}" data-tip="Cambiar el rol">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}"${k === u.role ? " selected" : ""}>${n}</option>`).join("")}</select><i data-icon="chev"></i></span>
-    <button class="ghost" data-a="discord" data-id="${u.id}" data-n="${esc(u.username)}" data-v="${esc(u.discord || "")}" data-tip="${u.discord ? "Discord: " + esc(u.discord) : "Sin Discord registrado"}">Discord</button>
-    <button class="ghost" data-a="active" data-id="${u.id}" data-v="${u.active}">${u.active ? "Desactivar" : "Activar"}</button>${u.role !== "moderator" ? `<button class="ghost del" data-a="delete" data-id="${u.id}" data-n="${esc(u.username)}">Eliminar</button>` : ""}</div></div>`).join("");
+    ${mod ? "" : `<button class="ghost wide" data-a="reset" ${who}>Nueva contraseña</button>`}
+    <button class="ghost${mod ? " wide" : ""}" data-a="active" data-id="${u.id}" data-v="${u.active}">${u.active ? "Desactivar" : "Activar"}</button>${mod ? "" : `<button class="ghost del" data-a="delete" ${who}>Eliminar</button>`}
+    <button class="ghost wide" data-a="discord" ${who} data-v="${esc(u.discord || "")}" data-tip="${u.discord ? "Discord: " + esc(u.discord) : "Sin Discord registrado"}">Discord</button>
+    </div>
+    <label class="sl">Rol del usuario:</label>
+    <span class="selwrap rs"><select class="rolesel px-in" data-id="${u.id}" data-r="${u.role}" aria-label="Rol de ${esc(u.username)}">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}"${k === u.role ? " selected" : ""}>${n}</option>`).join("")}</select><i data-icon="chev"></i></span></div>`;
+  }).join("");
   Icons.paint($("#u-list"));
 }
 
@@ -201,9 +273,7 @@ $("#btn-pass").onclick = async () => {
 let gs = null, gsRam = null;   
 
 async function openSettingsPage() {
-  const mod = me && me.role === "moderator";
-  $("#box-upload").hidden = !mod;
-  openCustom(); fillUploadPick($("#f-pick").value);
+  openCustom();
   const [g] = await Promise.all([L.getGlobalSettings(), renderInstalls()]);
   if (g.ok) {
     gs = g;
@@ -212,7 +282,6 @@ async function openSettingsPage() {
     say("#gs-jvm-msg", "Valen para todas las instancias que no tengan los suyos (engranaje AJUSTES de cada instancia). Se aplican la próxima vez que abras el juego.");
     say("#gs-ram-msg", "");
   }
-  if (mod) { $("#gh-box").hidden = await L.hasToken(); loadLoaders(); }
 }
 
 async function saveGlobal(which) {

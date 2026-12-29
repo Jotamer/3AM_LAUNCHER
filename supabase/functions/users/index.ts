@@ -1,9 +1,10 @@
 import { audit, db, hashPassword, json, requireUser, signSession, verifyPassword } from "../_shared/common.ts";
+import { randomText } from "../_shared/discord.ts";
 
 const NAME = /^[A-Za-z0-9_]{3,16}$/;
 const okPass = (p: unknown) => typeof p === "string" && p.length >= 8 && p.length <= 72;
 
-// Acciones para cualquier usuario: me, changePassword.
+// Acciones para cualquier usuario: me, changePassword, discordStatus, discordCode, discordUnlink.
 // Acciones solo de moderadores: list, create, reset, setRole, setActive, delete.
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
@@ -27,6 +28,24 @@ Deno.serve(async (req) => {
     const { error } = await db.from("users").update({ password_hash: await hashPassword(b.newPassword), token_version: tv, must_change_password: false }).eq("id", u.id);
     if (error) return json({ error: "No se pudo cambiar la contraseña" }, 500);
     return json({ ok: true, token: await signSession(u.id, tv) });   // este equipo sigue con la sesión abierta
+  }
+
+  // Vincular la cuenta propia con Discord (cada uno solo la suya)
+  if (b.action === "discordStatus") {
+    const { data } = await db.from("users").select("discord,discord_id").eq("id", u.id).single();
+    return json({ linked: !!data?.discord_id, discord: data?.discord_id ? data.discord : null });
+  }
+  if (b.action === "discordCode") {
+    const code = randomText(8, "ABCDEFGHJKMNPQRSTUVWXYZ23456789");
+    const { error } = await db.from("discord_link_codes").upsert({ user_id: u.id, code, expires_at: new Date(Date.now() + 10 * 60000).toISOString() }, { onConflict: "user_id" });
+    if (error) return json({ error: "No se pudo crear el código" }, 500);
+    return json({ code, minutes: 10 });
+  }
+  if (b.action === "discordUnlink") {
+    const { error } = await db.from("users").update({ discord_id: null }).eq("id", u.id);
+    if (error) return json({ error: "No se pudo desvincular" }, 500);
+    await db.from("discord_link_codes").delete().eq("user_id", u.id);
+    return json({ ok: true });
   }
 
   if (u.role !== "moderator") return json({ error: "Solo moderadores" }, 403);

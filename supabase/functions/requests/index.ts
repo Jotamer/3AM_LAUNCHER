@@ -1,4 +1,5 @@
 import { clientIp, db, json, sha256 } from "../_shared/common.ts";
+import { background, notifySupport } from "../_shared/discord.ts";
 
 // Solicitudes SIN sesión desde la pantalla de inicio de sesión: pedir una cuenta o pedir restaurar una.
 // No crea ni modifica cuentas: solo deja un mensaje para los moderadores, enviado por el "Servicio de Solicitudes".
@@ -48,9 +49,11 @@ Deno.serve(async (req) => {
       : acc.discord.toLowerCase() === given ? " [Discord COINCIDE con el registrado]" : " [OJO: el Discord NO coincide con el registrado]";
   }
 
-  const { error } = await db.from("support_messages").insert({
+  const { data: row, error } = await db.from("support_messages").insert({
     user_id: null, username: "3AM Launcher", role: "service", type: "Solicitud", message, ip_hash: ipHash,
-  });
+    request: { kind: b.kind, username },
+  }).select("id").single();
   if (error) return json({ error: "No se pudo enviar la solicitud. Inténtalo de nuevo." }, 500);
+  background(notifySupport(row.id));
   return json({ ok: true });
 });

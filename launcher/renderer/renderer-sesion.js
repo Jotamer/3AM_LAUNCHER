@@ -58,6 +58,7 @@ async function enter(user, progress) {
   me = user;
   const mod = me.role === "moderator";
   $("#home-gear").hidden = !mod;
+  $("#nav-mod").hidden = !mod;
   inboxUnread = 0; inboxSeen = null; paintInbox(); paintSidebarPfp(); wantAvatar(me);
   show("app"); showView("home"); renderHome();
   if (progress) progress.set(0.55);

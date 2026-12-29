@@ -110,12 +110,11 @@ async function openProfile(u) {
   paintBadgeImages(box);
 }
 
-// Panel de moderadores, dentro de Perfil
+// Pestaña Insignias de Moderación
 let draftImage = null, badgeList = [];
 
 function renderBadgeAdmin() {
   const mod = me?.role === "moderator";
-  $("#badge-admin").hidden = !mod;
   if (!mod) return;
   fillEvents(); loadBadges();
 }

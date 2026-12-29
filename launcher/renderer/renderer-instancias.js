@@ -687,6 +687,7 @@ function goto(view) {
   else if (view === "instances") renderCards();
   else if (view === "settings") openSettingsPage();
   else if (view === "profile") renderProfile();
+  else if (view === "mod") openModPage();
   else if (view === "support") openSupportPage();
   else if (view === "inbox") loadInbox();
 }

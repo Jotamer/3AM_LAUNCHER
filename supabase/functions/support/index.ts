@@ -1,4 +1,5 @@
 import { db, json, requireUser } from "../_shared/common.ts";
+import { background, notifyReply, notifySupport } from "../_shared/discord.ts";
 
 const MAX_LEN = 1000;          // caracteres por mensaje
 const MAX_PER_HOUR = 5;        // mensajes que un mismo jugador puede enviar por hora (evita spam)
@@ -32,12 +33,13 @@ Deno.serve(async (req) => {
       typeDetail = (old ? old[1] : typeof b.typeDetail === "string" ? b.typeDetail : "").trim().slice(0, 60);
       if (typeDetail.length < 3) return json({ error: "Escribe el motivo de tu mensaje (mínimo 3 caracteres)." }, 400);
     }
-    const { error } = await db.from("support_messages").insert({
+    const { data: row, error } = await db.from("support_messages").insert({
       user_id: u.id, username: u.username, role: u.role, type, type_detail: typeDetail, message,
       // Registro de la última sesión de juego (solo en reportes de bugs)
       log: type === "Reporte de Bugs" && typeof b.log === "string" && b.log ? b.log.slice(-40000) : null,
-    });
+    }).select("id").single();
     if (error) return json({ error: error.message }, 500);
+    background(notifySupport(row.id));
     return json({ ok: true });
   }
 
@@ -60,6 +62,7 @@ Deno.serve(async (req) => {
       const { data, error } = await db.from("support_messages").update({ reply, replied_by: u.username, replied_at: now, reply_seen_at: null }).eq("id", Number(b.id)).select("id");
       if (error) return json({ error: error.message }, 500);
       if (!data?.length) return json({ error: "Ese mensaje ya no existe" }, 404);
+      background(notifyReply(Number(b.id)));
       return json({ ok: true });
     }
     case "log": {

@@ -4,8 +4,8 @@ const $ = (s) => document.querySelector(s);
 Theme.paintLogos();   
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const VER = /^(testing )?\d+\.\d+\.\d+$/;
-const VIEWS = ["home", "changes", "instances", "instance", "edit", "support", "inbox", "settings", "profile", "manage"];
-const NAV_OF = { home: "#nav-home", changes: "#nav-changes", instances: "#nav-inst", instance: "#nav-inst", edit: "#nav-inst", support: "#nav-support", inbox: "#nav-support", settings: "#nav-opts", profile: "#nav-profile", manage: "#nav-profile" };
+const VIEWS = ["home", "changes", "instances", "instance", "edit", "support", "inbox", "settings", "profile", "mod"];
+const NAV_OF = { home: "#nav-home", changes: "#nav-changes", instances: "#nav-inst", instance: "#nav-inst", edit: "#nav-inst", support: "#nav-support", inbox: "#nav-support", settings: "#nav-opts", profile: "#nav-profile", mod: "#nav-mod" };
 const ROLES = { moderator: "Moderador", beta: "Beta Tester", player: "Jugador" };
 const roleName = (r) => (r === "service" ? "Servicio de Solicitudes" : ROLES[r] || ROLES.player);
 // Nombre del rol con su insignia: se usa en todos los lugares donde aparece un rango

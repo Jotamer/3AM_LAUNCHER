@@ -5,6 +5,7 @@
 ### Novedades y cambios generales
 - **Nueva sección Cambios:** Aquí queda el historial completo de actualizaciones del launcher. En Inicio también se muestra lo último que se actualizó.
 - **Insignias y perfiles:** Los moderadores ahora pueden crear insignias y entregarlas por jugar, ganar u organizar eventos. Si haces clic en un usuario conectado puedes ver su perfil + sus insignias.
+- **Discord:** Desde tu Perfil puedes vincular tu Discord para recuperar tu contraseña y usar los comandos del bot.
 - **Nuevas variantes "Optimizadas":** Aparecen en el selector junto a la versión común para que puedas elegir.
 - **Botón ENTRAR AL SERVIDOR:** Abre Minecraft y te conecta directo, siempre que la instancia tenga servidor configurado.
 - **Opciones al jugar:** Ahora puedes iniciar Minecraft maximizado, ocultar el launcher al jugar y volver a mostrarlo cuando cierras el juego.
@@ -40,7 +41,8 @@
 - **Protección contra bloqueos:** Un tercero ya no puede bloquear tu cuenta fallando la contraseña desde su propia conexión.
 
 ### Cambios exclusivos para Moderadores
+- **Sección Moderación:** Nuevo botón en la barra lateral que reúne **Subir Instancia**, **Administración de Usuarios** e **Insignias** en pestañas. Antes estaban repartidas entre Ajustes y Perfil.
 - **Administrar cuentas:** Las opciones de cada usuario quedan debajo de su nombre y ya no se desordenan si el nombre es muy largo.
-- **Configuración de servidor:** La dirección del servidor de la isntancia ahora se ajusta en `Modificar Instancia`.
-- **Gestión de testing:** Las versiones testing se marcan con un botón y se pueden publicar para todos sin tener que subirlas de nuevo.
+- **Configuración de servidor:** La dirección del servidor de la instancia ahora se ajusta en `Modificar Instancia`.
+- **Gestión de testing:** Las versiones testing se marcan con una casilla y se pueden publicar para todos sin tener que subirlas de nuevo.
 - **Nuevas utilidades:** Se suma cuenta propietaria, registro de acciones, Discord por cuenta, revisión del `.zip` antes de subir y botón `"Cargar más"` en Mensajes.

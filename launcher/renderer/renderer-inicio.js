@@ -5,6 +5,7 @@ $("#nav-inst").onclick = () => goto("instances");
 $("#nav-changes").onclick = () => goto("changes");
 $("#nav-opts").onclick = () => goto("settings");
 $("#nav-profile").onclick = () => goto("profile");
+$("#nav-mod").onclick = () => { if (me && me.role === "moderator") goto("mod"); };
 $("#nav-support").onclick = () => goto(me && me.role === "moderator" ? "inbox" : "support");
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-goto]"); if (b) goto(b.dataset.goto); });
 

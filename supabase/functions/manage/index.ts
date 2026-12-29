@@ -1,4 +1,5 @@
 import { audit, db, json, requireUser } from "../_shared/common.ts";
+import { announceVersion, background } from "../_shared/discord.ts";
 
 const LOADER_VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
 
@@ -53,6 +54,7 @@ Deno.serve(async (req) => {
     if (error) return json({ error: error.message }, 500);
     if (!data?.length) return json({ error: "Esa versión ya es pública" }, 409);
     await audit(u, "promover a pública", `${code} ${inst.name} ${v.version}`);
+    background(announceVersion(code, v.version));
     return json({ ok: true });
   }
 

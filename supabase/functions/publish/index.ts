@@ -1,4 +1,5 @@
 import { audit, db, json, requireUser } from "../_shared/common.ts";
+import { announceVersion, background } from "../_shared/discord.ts";
 
 const VERSION = /^(testing )?\d+\.\d+\.\d+$/;   // "testing " solo lo envían launchers anteriores a 1.3.2
 const LOADERS = ["fabric", "neoforge"];
@@ -78,5 +79,7 @@ Deno.serve(async (req) => {
   if (error) return json({ error: error.message }, 500);
 
   await audit(u, "publicar versión", `${code} ${version}`);
+  // Las testing no se anuncian hasta hacerlas públicas; la optimizada acompaña a la común, ya anunciada
+  if (!testing && variant === "normal") background(announceVersion(code, version));
   return json({ created: !inst, name: inst?.name ?? name });
 });

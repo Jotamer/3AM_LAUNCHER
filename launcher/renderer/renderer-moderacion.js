@@ -106,8 +106,8 @@ $("#btn-publish").onclick = async () => {
   if (!Number.isInteger(code) || code < 1) return fail("El código debe ser un número entero mayor que 0.");
   if (!name) return fail("Escribe el nombre de la instancia.");
   if (!/^\d+\.\d+\.\d+$/.test(version)) return fail('La versión debe verse como "1.1.1".');
-  const testing = $("#f-test").getAttribute("aria-pressed") === "true";
-  const variant = $("#f-opt").getAttribute("aria-pressed") === "true" ? "optimizada" : "normal";
+  const testing = $("#f-test").checked;
+  const variant = $("#f-opt").checked ? "optimizada" : "normal";
   const label = `${testing ? "testing " : ""}${version}${variant === "optimizada" ? " Optimizada" : ""}`;
   if (!file) return fail("Arrastra un archivo .zip o elige uno.");
   const isNew = !$("#loader-box").hidden;
@@ -121,7 +121,7 @@ $("#btn-publish").onclick = async () => {
   if (!r.ok) return r.expired ? toLogin("Tu sesión expiró. Inicia sesión de nuevo.") : fail(r.error);
   say("#a-msg", r.created ? `Instancia nueva "${r.name}" publicada con la versión ${label}.` : `Versión ${label} agregada a "${r.name}".`);
   file = null; $("#drop").classList.remove("has"); $("#drop-txt").textContent = DROP_TXT; clearMd();
-  $("#f-ver").value = ""; $("#f-test").setAttribute("aria-pressed", "false"); $("#f-opt").setAttribute("aria-pressed", "false"); await refresh(); fillUploadPick(isNew ? code : $("#f-pick").value);
+  $("#f-ver").value = ""; $("#f-test").checked = false; $("#f-opt").checked = false; await refresh(); fillUploadPick(isNew ? code : $("#f-pick").value);
 };
 
 // ADMINISTRACION: EDICION Y ELIMINACION DE INSTANCIAS
@@ -215,7 +215,6 @@ $("#btn-mod").onclick = () => editAction(async () => {
   say("#e-msg", r.warning || `Versión ${v.version} modificada.${changedMd ? " Registro de cambios actualizado." : ""}${r.replaced ? " Los jugadores que ya la tengan verán \"Actualizar Instancia\"." : ""}`, !!r.warning);
 });
 
-document.querySelectorAll(".toggle").forEach((b) => (b.onclick = () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))));
 
 $("#e-promote").onclick = () => editAction(async () => {
   const i = instances.find((x) => x.code === edit.code), v = i && verOf(i, edit.versionId); if (!v) return;

@@ -74,6 +74,7 @@
         <button id="nav-changes" class="nav-btn" type="button">CAMBIOS</button>
       </nav>
       <div class="side-foot">
+        <button id="nav-mod" class="nav-btn" type="button" hidden><i data-icon="rol_moderator"></i><span>MODERACION</span></button>
         <button id="nav-support" class="nav-btn" type="button">
           <i data-icon="headset"></i>
           <span id="inbox-label">SOPORTE</span>
@@ -244,49 +245,6 @@
             </div>
           </section>
 
-          <section id="box-upload" class="sbox" hidden>
-            <h3 class="sbox-t">SUBIR INSTANCIA</h3>
-            <div id="gh-box" class="srow" hidden>
-              <label class="sl">Token de GitHub :</label>
-              <div class="sc">
-                <input id="f-token" class="px-in" type="password" placeholder="github_pat_...">
-                <p class="smsg">Con permiso de escritura en el repositorio de modpacks. Se guarda cifrado en este equipo.</p>
-                <div class="sbtns"><button id="btn-token" class="play neutral sm" type="button">GUARDAR TOKEN</button></div>
-              </div>
-            </div>
-            <div class="srow"><label class="sl">Instancia :</label><div class="sc"><div class="selwrap"><select id="f-pick" class="px-in"></select><i data-icon="chev"></i></div></div></div>
-            <div id="row-name" class="srow"><label class="sl">Nombre de instancia :</label><div class="sc"><input id="f-name" class="px-in" type="text" maxlength="60"></div></div>
-            <div id="row-code" class="srow"><label class="sl">Código de instancia :</label><div class="sc"><input id="f-code" class="px-in" type="number" min="1" step="1"><p id="code-hint" class="smsg"></p></div></div>
-            <div id="loader-box">
-              <div class="srow"><label class="sl">Loader :</label><div class="sc"><div class="selwrap"><select id="f-loader" class="px-in"><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select><i data-icon="chev"></i></div></div></div>
-              <div class="srow"><label class="sl">Versión de Minecraft :</label><div class="sc"><div class="selwrap"><select id="f-mc" class="px-in"></select><i data-icon="chev"></i></div></div></div>
-            </div>
-            <div id="row-lv" class="srow"><label class="sl">Versión del loader :</label><div class="sc"><div class="selwrap"><select id="f-lv" class="px-in"></select><i data-icon="chev"></i></div></div></div>
-            <p id="loader-hint" class="smsg pad"></p>
-            <div class="srow"><label class="sl">Versión :</label><div class="sc"><input id="f-ver" class="px-in" type="text" placeholder="1.1.1"></div></div>
-            <div class="srow"><label class="sl">Tipo de versión :</label><div class="sc toggles">
-              <button id="f-opt" type="button" class="play neutral sm toggle" aria-pressed="false">VARIANTE OPTIMIZADA</button>
-              <button id="f-test" type="button" class="play neutral sm toggle" aria-pressed="false">VERSION TESTING</button>
-              <p class="smsg">Sin marcar: versión común y pública. La optimizada acompaña a una versión común que ya esté subida.</p></div></div>
-            <div class="srow">
-              <label class="sl">Archivo .zip :</label>
-              <div class="sc"><div id="drop" class="drop"><p id="drop-txt">Arrastra aquí el archivo .zip de la instancia</p><button id="btn-pick" class="play neutral sm" type="button">ELEGIR ARCHIVO</button></div></div>
-            </div>
-            <div class="srow">
-              <label class="sl">Cambios del modpack (opcional) :</label>
-              <div class="sc">
-                <div id="drop-md" class="drop"><p id="drop-md-txt">Arrastra aquí cambiosModpack.md</p><div class="sbtns mid"><button id="btn-pick-md" class="play neutral sm" type="button">ELEGIR ARCHIVO</button><button id="btn-clear-md" class="play neutral sm" type="button" hidden>QUITAR</button></div></div>
-                <p class="smsg">Se sube junto al modpack y los jugadores lo leen en CHANGELOGS sin instalar la instancia.</p>
-              </div>
-            </div>
-            <div class="srow center">
-              <div class="sc wide">
-                <div class="sbtns mid"><button id="btn-publish" class="play sm" type="button">PUBLICAR</button></div>
-                <div class="bar" id="a-bar" hidden><i id="a-fill"></i></div>
-                <p id="a-msg" class="smsg"></p>
-              </div>
-            </div>
-          </section>
         </div>
       </div>
     </main>
@@ -295,7 +253,6 @@
     <main id="view-profile" class="page flat" hidden>
       <div class="page-head">
         <h2 class="px-h">PERFIL</h2>
-        <button id="btn-modtools" class="px-sq" type="button" hidden data-tip="Administrar cuentas (moderadores)" aria-label="Administrar cuentas"><i data-icon="gear"></i></button>
       </div>
       <div class="page-body">
         <div class="pcard">
@@ -326,8 +283,92 @@
           </section>
         </div>
 
-        <!-- Insignias (solo moderadores) -->
-        <section id="badge-admin" class="pcols" hidden>
+        <!-- Vincular con Discord -->
+        <section class="pcols">
+          <div class="pcol">
+            <p class="px-h2">DISCORD:</p>
+            <p id="dc-state" class="smsg"></p>
+            <p id="dc-code" class="dc-code" hidden></p>
+            <button id="dc-link" class="play" type="button" hidden>GENERAR CODIGO</button>
+            <button id="dc-check" class="play neutral" type="button" hidden>COMPROBAR</button>
+            <button id="dc-unlink" class="play neutral" type="button" hidden>DESVINCULAR</button>
+            <p id="dc-msg" class="smsg"></p>
+          </div>
+          <div class="pcol"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- MODERACION (solo moderadores) -->
+    <main id="view-mod" class="page" hidden>
+      <div class="page-head"><h2 class="px-h">MODERACION</h2></div>
+      <div class="itabs" id="mod-tabs" role="tablist" aria-label="Secciones de moderación">
+        <button type="button" role="tab" class="itab" id="mt-upload" data-mtab="upload" aria-controls="mp-upload">SUBIR INSTANCIA</button>
+        <button type="button" role="tab" class="itab" id="mt-users" data-mtab="users" aria-controls="mp-users">ADMINISTRACION DE USUARIOS</button>
+        <button type="button" role="tab" class="itab" id="mt-badges" data-mtab="badges" aria-controls="mp-badges">INSIGNIAS</button>
+      </div>
+      <div class="page-body">
+
+        <section id="mp-upload" class="mpanel" role="tabpanel" aria-labelledby="mt-upload">
+          <div id="gh-box" class="ghbox" hidden>
+            <label class="sl" for="f-token">Token de GitHub :</label>
+            <div class="ghrow"><input id="f-token" class="px-in" type="password" placeholder="github_pat_..."><button id="btn-token" class="play neutral sm" type="button">GUARDAR TOKEN</button></div>
+            <p class="smsg">Con permiso de escritura en el repositorio de modpacks. Se guarda cifrado en este equipo.</p>
+          </div>
+          <div class="up-grid">
+            <div class="up-col">
+              <h3 class="px-h2">IDENTIFICACION</h3>
+              <div class="fld"><label class="sl" for="f-pick">Instancia:</label><div class="selwrap"><select id="f-pick" class="px-in"></select><i data-icon="chev"></i></div></div>
+              <div id="row-name" class="fld"><label class="sl" for="f-name">Nombre:</label><input id="f-name" class="px-in" type="text" maxlength="60"></div>
+              <div id="row-code" class="fld"><label class="sl" for="f-code">Código identificador:</label><input id="f-code" class="px-in" type="number" min="1" step="1"><p id="code-hint" class="smsg"></p></div>
+            </div>
+            <div class="up-col">
+              <h3 class="px-h2">LOADER Y VERSIONES</h3>
+              <div id="loader-box">
+                <div class="fld"><label class="sl" for="f-loader">Loader:</label><div class="selwrap"><select id="f-loader" class="px-in"><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select><i data-icon="chev"></i></div></div>
+                <div class="fld"><label class="sl" for="f-mc">Versión de Minecraft:</label><div class="selwrap"><select id="f-mc" class="px-in"></select><i data-icon="chev"></i></div></div>
+              </div>
+              <div id="row-lv" class="fld"><label class="sl" for="f-lv">Versión del loader:</label><div class="selwrap"><select id="f-lv" class="px-in"></select><i data-icon="chev"></i></div></div>
+              <p id="loader-hint" class="smsg"></p>
+              <div class="fld"><label class="sl" for="f-ver">Versión de instancia:</label><input id="f-ver" class="px-in" type="text" placeholder="1.1.1"></div>
+              <label class="upcheck"><span>Variante optimizada:</span><input id="f-opt" type="checkbox"></label>
+              <label class="upcheck"><span>Versión testing:</span><input id="f-test" type="checkbox"></label>
+              <p class="smsg">Sin marcar: versión común y pública. La optimizada acompaña a una versión común que ya esté subida.</p>
+            </div>
+            <div class="up-col">
+              <h3 class="px-h2">ARCHIVOS</h3>
+              <div class="fld"><span class="sl">Carpeta de instancia</span><div id="drop" class="drop"><p id="drop-txt">Arrastra aquí el archivo .zip de la instancia</p><button id="btn-pick" class="play neutral sm" type="button">ELEGIR ARCHIVO</button></div></div>
+              <div class="fld"><span class="sl">Changelog (opcional):</span><div id="drop-md" class="drop"><p id="drop-md-txt">Arrastra aquí cambiosModpack.md</p><div class="sbtns mid"><button id="btn-pick-md" class="play neutral sm" type="button">ELEGIR ARCHIVO</button><button id="btn-clear-md" class="play neutral sm" type="button" hidden>QUITAR</button></div></div>
+              <p class="smsg">Se sube junto al modpack y los jugadores lo leen sin instalar la instancia.</p></div>
+            </div>
+          </div>
+          <div class="up-foot">
+            <button id="btn-publish" class="play" type="button">PUBLICAR</button>
+            <div class="bar" id="a-bar" hidden><i id="a-fill"></i></div>
+            <p id="a-msg" class="smsg"></p>
+          </div>
+        </section>
+
+        <section id="mp-users" class="mpanel two" role="tabpanel" aria-labelledby="mt-users" hidden>
+          <div class="pcol">
+            <p class="px-h2">CREAR CUENTA</p>
+            <input id="u-name" class="px-in" type="text" placeholder="Usuario" maxlength="16" aria-label="Usuario">
+            <input id="u-pass" class="px-in" type="text" placeholder="Contraseña inicial" aria-label="Contraseña inicial">
+            <button id="btn-gen" class="play neutral sm" type="button">GENERAR</button>
+            <label class="sl" for="u-role">Rol del usuario:</label>
+            <div class="selwrap"><select id="u-role" class="px-in"><option value="player">Jugador</option><option value="beta">Beta Tester</option><option value="moderator">Moderador</option></select><i data-icon="chev"></i></div>
+            <button id="btn-create" class="play" type="button">CREAR CUENTA</button>
+            <p class="smsg">El usuario debe ser exactamente el nombre de Minecraft Java del jugador. Entrega la contraseña inicial en privado.</p>
+          </div>
+          <div class="pcol">
+            <p class="px-h2">ADMINISTRAR CUENTAS</p>
+            <p id="u-msg" class="muted" role="status"></p>
+            <div id="u-list"></div>
+          </div>
+        </section>
+
+        <section id="mp-badges" class="mpanel" role="tabpanel" aria-labelledby="mt-badges" hidden>
+        <div id="badge-admin" class="pcols">
           <div class="pcol">
             <p class="px-h2">CREAR INSIGNIA:</p>
             <button id="bd-pick" class="btn-upload" type="button"><span>Subir imagen</span></button>
@@ -349,30 +390,9 @@
             <p class="px-h2">INSIGNIAS CREADAS:</p>
             <div id="bd-list"></div>
           </div>
+        </div>
         </section>
       </div>
-    </main>
-
-    <!-- Administrar Cuentas -->
-    <main id="view-manage" class="page" hidden>
-      <div class="page-head">
-        <button id="btn-back-acc" class="px-back" type="button"><i data-icon="arrow"></i><span>Volver</span></button>
-        <h2 class="px-h">ADMINISTRAR CUENTAS</h2>
-      </div>
-      <div class="page-body"><div class="narrow">
-        <p class="muted">El usuario debe ser exactamente el nombre de Minecraft Java del jugador. Entrega la contraseña inicial en privado.</p>
-        <div class="row">
-          <input id="u-name" class="px-in" type="text" placeholder="Usuario" maxlength="16">
-          <input id="u-pass" class="px-in" type="text" placeholder="Contraseña inicial">
-          <button id="btn-gen" class="play neutral sm" type="button">GENERAR</button>
-        </div>
-        <div class="row">
-          <span class="selwrap grow"><select id="u-role" class="px-in"><option value="player">Jugador</option><option value="beta">Beta Tester</option><option value="moderator">Moderador</option></select><i data-icon="chev"></i></span>
-          <button id="btn-create" class="play sm" type="button">CREAR CUENTA</button>
-        </div>
-        <p id="u-msg" class="muted"></p>
-        <div id="u-list"></div>
-      </div></div>
     </main>
 
     <!-- Modificar Instancia -->
